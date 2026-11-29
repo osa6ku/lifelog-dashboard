@@ -601,3 +601,20 @@
     .toolbar-btn.tag-active {
       background: #dbeafe; border-color: #2563eb; color: #1d4ed8;
     }
+
+    /* 3-61 / 3-62: 公開年バッジ・プラットフォームタグチップ */
+    .release-year-pill {
+      background: #fef3c7; color: #92400e; font-weight: 700;
+    }
+    .person-chip.platform {
+      background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe;
+    }
+    .person-chip.platform.clickable {
+      border-color: #c4b5fd;
+    }
+    .active-tag-chip.platform {
+      background: #7c3aed;
+    }
+    .tag-picker-item.platform.selected {
+      background: #ede9fe; border-color: #7c3aed; color: #6d28d9;
+    }

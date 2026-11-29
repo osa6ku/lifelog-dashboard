@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.39.0</title>
+  <title>ライフログ・ダッシュボード v1.40.0</title>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
@@ -17,7 +17,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.39.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.40.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -183,9 +183,16 @@
       <div class="field"><label>評価（1〜5）</label><select id="w-rating"><option value="">未評価</option><option value="5">★★★★★ (5)</option><option value="4">★★★★ (4)</option><option value="3">★★★ (3)</option><option value="2">★★ (2)</option><option value="1">★ (1)</option></select></div>
       <div class="field"><label>鑑賞日</label><input id="w-date" type="date"></div>
     </div>
-    <div class="meal-grid">
-      <div class="field"><label>プラットフォーム（カンマ区切り可）</label><input id="w-plat" placeholder="例: Netflix, 映画館, TBS"></div>
-      <div class="field"><label>公開年・放送年</label><input id="w-year" placeholder="例: 2026"></div>
+    <div class="field"><label>公開年・放送年</label><input id="w-year" placeholder="例: 2026"></div>
+    <div class="field">
+      <label>📺 プラットフォーム <span id="w-platform-count"></span></label>
+      <div id="w-platform-chips" class="person-chips-wrap"></div>
+      <div class="loc-row">
+        <input id="w-platform-input" placeholder="PF名を入力して Enter / ＋（カンマ区切り一括追加可）" onfocus="showWatchChipSuggestions('platform')" oninput="showWatchChipSuggestions('platform')" onblur="hideWatchTagSuggestions('w-platform-suggest')" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();addWatchPersonFromInput('platform');}">
+        <button type="button" class="btn-icon" onclick="addWatchPersonFromInput('platform')" title="プラットフォームを追加">＋</button>
+      </div>
+      <div id="w-platform-warn" class="person-chip-warn"></div>
+      <div id="w-platform-suggest" class="tag-suggest-box"></div>
     </div>
     <div class="field">
       <label>👥 出演者（キャスト）<span id="w-cast-count"></span></label>
@@ -227,6 +234,7 @@
     <div class="wiki-mode-bar" id="watch-tag-picker-tabs">
       <button type="button" class="wiki-mode-btn active" id="watch-tag-tab-cast" onclick="setWatchTagPickerTab('cast')">👥 出演者</button>
       <button type="button" class="wiki-mode-btn" id="watch-tag-tab-staff" onclick="setWatchTagPickerTab('staff')">🎬 監督・スタッフ</button>
+      <button type="button" class="wiki-mode-btn" id="watch-tag-tab-platform" onclick="setWatchTagPickerTab('platform')">📺 PF</button>
     </div>
     <div class="wiki-hint-search-bar">
       <input type="search" id="watch-tag-filter-input" class="search-input" placeholder="タグ名で絞り込み..." oninput="renderWatchTagPickerList()" onsearch="renderWatchTagPickerList()" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();renderWatchTagPickerList();}">

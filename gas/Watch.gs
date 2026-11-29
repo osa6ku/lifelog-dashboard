@@ -54,36 +54,35 @@ function queryWatchEntries_(params) {
   const platform = String(params.platform || '').trim();
   const castTagFilters = parseWatchTagFilterParam_(params.castTag);
   const staffTagFilters = parseWatchTagFilterParam_(params.staffTag);
+  const platformTagFilters = parseWatchTagFilterParam_(params.platformTag);
   const sort = String(params.sort || 'desc').trim();
   const limit = Number(params.limit || 0);
   const offset = Math.max(0, Number(params.offset || 0));
   const includeInProgress = String(params.includeInProgress || '') === '1';
   const includeMeta = String(params.includeMeta || '') === '1';
 
-  let castTags, staffTags, platforms;
+  let castTags, staffTags, platformTags, platforms;
   if (includeMeta) {
     const castMap = {};
     const staffMap = {};
-    const platSet = {};
+    const platformMap = {};
     all.forEach(item => {
       if (item.cast) {
         const seen = {};
-        item.cast.split(/[,、]/).forEach(s => {
-          const t = s.trim();
-          if (t && !seen[t]) { seen[t] = true; castMap[t] = (castMap[t] || 0) + 1; }
+        splitWatchFieldTokens_(item.cast).forEach(t => {
+          if (!seen[t]) { seen[t] = true; castMap[t] = (castMap[t] || 0) + 1; }
         });
       }
       if (item.staff) {
         const seen = {};
-        item.staff.split(/[,、]/).forEach(s => {
-          const t = s.trim();
-          if (t && !seen[t]) { seen[t] = true; staffMap[t] = (staffMap[t] || 0) + 1; }
+        splitWatchFieldTokens_(item.staff).forEach(t => {
+          if (!seen[t]) { seen[t] = true; staffMap[t] = (staffMap[t] || 0) + 1; }
         });
       }
       if (item.platform) {
-        item.platform.split(',').forEach(s => {
-          const t = s.trim();
-          if (t) platSet[t] = true;
+        const seen = {};
+        splitWatchFieldTokens_(item.platform).forEach(t => {
+          if (!seen[t]) { seen[t] = true; platformMap[t] = (platformMap[t] || 0) + 1; }
         });
       }
     });
@@ -93,7 +92,10 @@ function queryWatchEntries_(params) {
     staffTags = Object.keys(staffMap)
       .map(name => ({ name, count: staffMap[name] }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-    platforms = Object.keys(platSet).sort();
+    platformTags = Object.keys(platformMap)
+      .map(name => ({ name, count: platformMap[name] }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    platforms = Object.keys(platformMap).sort();
   }
 
   let filtered = all.filter(item => {
@@ -108,6 +110,10 @@ function queryWatchEntries_(params) {
     if (staffTagFilters.length > 0) {
       const tokens = splitWatchFieldTokens_(item.staff);
       if (!staffTagFilters.every(tag => tokens.includes(tag))) return false;
+    }
+    if (platformTagFilters.length > 0) {
+      const tokens = splitWatchFieldTokens_(item.platform);
+      if (!platformTagFilters.every(tag => tokens.includes(tag))) return false;
     }
     if (q) {
       const hay = `${item.title} ${item.cast} ${item.staff} ${item.platform} ${item.memo} ${item.summary}`.toLowerCase();
@@ -148,6 +154,7 @@ function queryWatchEntries_(params) {
   if (includeMeta) {
     out.castTags = castTags;
     out.staffTags = staffTags;
+    out.platformTags = platformTags;
     out.platforms = platforms;
   }
   return out;

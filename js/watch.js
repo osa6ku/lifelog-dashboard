@@ -7,7 +7,7 @@ function syncWatchStatusChipsUi() {
 }
 
 function hasActiveWatchTags() {
-  return watchSelectedCastTags.length > 0 || watchSelectedStaffTags.length > 0;
+  return watchSelectedCastTags.length > 0 || watchSelectedStaffTags.length > 0 || watchSelectedPlatformTags.length > 0;
 }
 
 async function loadWatchData(opts = {}) {
@@ -18,7 +18,7 @@ async function loadWatchData(opts = {}) {
   const append = Boolean(opts.append);
   const hasTags = hasActiveWatchTags();
   const hasQueryOrTags = Boolean(q) || hasTags;
-  const currentQueryKey = `${q}||C:${watchSelectedCastTags.join(',')}||S:${watchSelectedStaffTags.join(',')}`;
+  const currentQueryKey = `${q}||C:${watchSelectedCastTags.join(',')}||S:${watchSelectedStaffTags.join(',')}||P:${watchSelectedPlatformTags.join(',')}`;
 
   if (!append) {
     if (hasQueryOrTags) {
@@ -57,6 +57,7 @@ async function loadWatchData(opts = {}) {
   if (q) params.q = q;
   if (watchSelectedCastTags.length > 0) params.castTag = watchSelectedCastTags.join(',');
   if (watchSelectedStaffTags.length > 0) params.staffTag = watchSelectedStaffTags.join(',');
+  if (watchSelectedPlatformTags.length > 0) params.platformTag = watchSelectedPlatformTags.join(',');
   if (ym) params.ym = ym;
   if (isDefault && offset === 0) {
     params.includeInProgress = '1';
@@ -65,7 +66,7 @@ async function loadWatchData(opts = {}) {
     if (catFilter && catFilter !== 'ALL') params.category = catFilter;
     if (platFilter && platFilter !== 'ALL') params.platform = platFilter;
   }
-  if (serverWatchCastTags.length === 0) params.includeMeta = '1';
+  if (serverWatchCastTags.length === 0 || serverWatchPlatformTags.length === 0) params.includeMeta = '1';
 
   renderActiveWatchTagBar();
   updatePeriodUi('watch', ym, q, sort);
@@ -75,6 +76,7 @@ async function loadWatchData(opts = {}) {
   const data = await apiGet(params);
   if (Array.isArray(data.castTags) && data.castTags.length > 0) serverWatchCastTags = data.castTags;
   if (Array.isArray(data.staffTags) && data.staffTags.length > 0) serverWatchStaffTags = data.staffTags;
+  if (Array.isArray(data.platformTags) && data.platformTags.length > 0) serverWatchPlatformTags = data.platformTags;
   if (Array.isArray(data.yearCounts)) {
     watchYearCounts = data.yearCounts;
     renderYearPicker('watch', watchYearCounts, watchPeriodFilter);
@@ -144,6 +146,7 @@ function resetWatchQuery() {
   watchPeriodFilter = '';
   watchSelectedCastTags = [];
   watchSelectedStaffTags = [];
+  watchSelectedPlatformTags = [];
   renderActiveWatchTagBar();
   runWatchServerQuery();
 }
@@ -192,12 +195,23 @@ function onWatchCardTap(row, id, event) {
   openWatchDetailView(Number(row), id);
 }
 
+function formatReleaseYearLabel(rawYear) {
+  const s = String(rawYear === null || rawYear === undefined ? '' : rawYear).trim();
+  if (!s) return '';
+  return /^\d{4}$/.test(s) ? `${s}年` : s;
+}
+
 function renderWatchDetailView(item) {
   const detailEl = document.getElementById('watch-detail-view');
   if (!detailEl || !item) return;
   const bClass = item.status === '進行中' ? 'b-inprog' : item.status === '完了' ? 'b-done' : 'b-todo';
   const stars = item.rating ? '★'.repeat(Number(item.rating)) : '';
   const cleanTitle = sanitizeDisplayText(item.title || '');
+  const releaseYearLabel = formatReleaseYearLabel(item.releaseYear);
+  const platformList = parsePersonTags(item.platform);
+  const platformChipsHtml = platformList.length > 0
+    ? platformList.map(p => `<button type="button" class="person-chip platform clickable" data-tag-type="platform" data-tag-name="${esc(p)}" onclick="event.stopPropagation(); onWatchPersonChipTap(this)">📺 ${esc(p)}</button>`).join('')
+    : '';
   const castList = parsePersonTags(item.cast);
   const staffList = parsePersonTags(item.staff);
   const castHtml = castList.length > 0
@@ -227,12 +241,12 @@ function renderWatchDetailView(item) {
         <h2 class="detail-title">${esc(cleanTitle)}</h2>
         <span class="badge ${bClass}">${esc(item.status || '未設定')}</span>
       </div>
-      <div class="meta-row" style="margin-top:6px;">
+      <div class="meta-row" style="margin-top:6px;align-items:center;">
         <span class="tag-pill">${esc(item.category || 'その他')}</span>
+        ${releaseYearLabel ? `<span class="tag-pill release-year-pill">${esc(releaseYearLabel)}</span>` : ''}
         ${item.watchDate ? `<span>📅 ${esc(item.watchDate)}</span>` : ''}
-        ${item.releaseYear ? `<span>(${esc(item.releaseYear)})</span>` : ''}
         ${stars ? `<span style="color:#f59e0b;font-weight:700;">${stars}</span>` : ''}
-        ${item.platform ? `<span class="tag-pill">📺 ${esc(item.platform)}</span>` : ''}
+        ${platformChipsHtml}
       </div>
       ${renderRelatedUrlBadges(item.relatedUrl)}
       ${notionHtml}
@@ -293,27 +307,36 @@ function parsePersonTags(raw) {
 }
 
 function getWatchPersonChipList(field) {
-  return field === 'staff' ? watchStaffChips : watchCastChips;
+  if (field === 'staff') return watchStaffChips;
+  if (field === 'platform') return watchPlatformChips;
+  return watchCastChips;
 }
 
 function setWatchPersonChipList(field, list) {
   if (field === 'staff') watchStaffChips = list;
+  else if (field === 'platform') watchPlatformChips = list;
   else watchCastChips = list;
+}
+
+function getWatchChipDomIds(field) {
+  if (field === 'staff') return { wrap: 'w-staff-chips', count: 'w-staff-count', input: 'w-staff-input', warn: 'w-staff-warn', suggest: 'w-staff-suggest', cls: 'person-chip staff', unit: '名' };
+  if (field === 'platform') return { wrap: 'w-platform-chips', count: 'w-platform-count', input: 'w-platform-input', warn: 'w-platform-warn', suggest: 'w-platform-suggest', cls: 'person-chip platform', unit: '件' };
+  return { wrap: 'w-cast-chips', count: 'w-cast-count', input: 'w-cast-input', warn: 'w-cast-warn', suggest: 'w-cast-suggest', cls: 'person-chip', unit: '名' };
 }
 
 function renderWatchPersonChips(field) {
   const list = getWatchPersonChipList(field);
-  const wrap = document.getElementById(field === 'staff' ? 'w-staff-chips' : 'w-cast-chips');
-  const countEl = document.getElementById(field === 'staff' ? 'w-staff-count' : 'w-cast-count');
-  if (countEl) countEl.textContent = list.length > 0 ? `（${list.length}名）` : '';
+  const ids = getWatchChipDomIds(field);
+  const wrap = document.getElementById(ids.wrap);
+  const countEl = document.getElementById(ids.count);
+  if (countEl) countEl.textContent = list.length > 0 ? `（${list.length}${ids.unit}）` : '';
   if (!wrap) return;
   if (list.length === 0) {
     wrap.innerHTML = '';
     return;
   }
-  const cls = field === 'staff' ? 'person-chip staff' : 'person-chip';
   wrap.innerHTML = list.map((name, idx) => `
-    <span class="${cls}" id="person-chip-${field}-${idx}">
+    <span class="${ids.cls}" id="person-chip-${field}-${idx}">
       <span>${esc(name)}</span>
       <button type="button" onclick="removeWatchPersonChip('${field}', ${idx})" title="${esc(name)}を削除">×</button>
     </span>`).join('');
@@ -322,7 +345,8 @@ function renderWatchPersonChips(field) {
 function addWatchPersonChips(field, rawInput) {
   const clean = sanitizeDisplayText(rawInput || '');
   const parts = clean.split(/[,、\n]+/).map(s => s.trim()).filter(Boolean);
-  const warnEl = document.getElementById(field === 'staff' ? 'w-staff-warn' : 'w-cast-warn');
+  const ids = getWatchChipDomIds(field);
+  const warnEl = document.getElementById(ids.warn);
   if (parts.length === 0) return { added: [], duplicates: [] };
 
   const list = getWatchPersonChipList(field);
@@ -363,8 +387,9 @@ function addWatchPersonChips(field, rawInput) {
 }
 
 function addWatchPersonFromInput(field) {
-  const input = document.getElementById(field === 'staff' ? 'w-staff-input' : 'w-cast-input');
-  const box = document.getElementById(field === 'staff' ? 'w-staff-suggest' : 'w-cast-suggest');
+  const ids = getWatchChipDomIds(field);
+  const input = document.getElementById(ids.input);
+  const box = document.getElementById(ids.suggest);
   if (!input) return;
   const val = input.value.trim();
   if (!val) return;
@@ -381,16 +406,18 @@ function removeWatchPersonChip(field, idx) {
   list.splice(idx, 1);
   setWatchPersonChipList(field, list);
   renderWatchPersonChips(field);
-  const warnEl = document.getElementById(field === 'staff' ? 'w-staff-warn' : 'w-cast-warn');
+  const ids = getWatchChipDomIds(field);
+  const warnEl = document.getElementById(ids.warn);
   if (warnEl) warnEl.textContent = '';
 }
 
 function showWatchChipSuggestions(field) {
-  const input = document.getElementById(field === 'staff' ? 'w-staff-input' : 'w-cast-input');
-  const box = document.getElementById(field === 'staff' ? 'w-staff-suggest' : 'w-cast-suggest');
+  const ids = getWatchChipDomIds(field);
+  const input = document.getElementById(ids.input);
+  const box = document.getElementById(ids.suggest);
   if (!input || !box) return;
   const query = input.value.trim();
-  if (!query) {
+  if (!query && field !== 'platform') {
     box.classList.remove('open');
     box.innerHTML = '';
     return;
@@ -401,6 +428,7 @@ function showWatchChipSuggestions(field) {
   const matches = allTags.filter(t => {
     const tNorm = normalizePersonKey(t.name);
     if (existingKeys.has(tNorm)) return false;
+    if (!query) return true;
     return tNorm.includes(qNorm) || t.name.toLowerCase().includes(query.toLowerCase());
   }).slice(0, 20);
   if (matches.length === 0) {
@@ -414,8 +442,9 @@ function showWatchChipSuggestions(field) {
 
 function pickWatchChipSuggestion(field, tagName) {
   addWatchPersonChips(field, tagName);
-  const input = document.getElementById(field === 'staff' ? 'w-staff-input' : 'w-cast-input');
-  const box = document.getElementById(field === 'staff' ? 'w-staff-suggest' : 'w-cast-suggest');
+  const ids = getWatchChipDomIds(field);
+  const input = document.getElementById(ids.input);
+  const box = document.getElementById(ids.suggest);
   if (input) { input.value = ''; input.focus(); }
   if (box) { box.classList.remove('open'); box.innerHTML = ''; }
 }
@@ -424,7 +453,8 @@ function captureWatchModalState() {
   return JSON.stringify({
     title: document.getElementById('w-title')?.value || '',
     category: document.getElementById('w-cat')?.value || '',
-    platform: document.getElementById('w-plat')?.value || '',
+    platform: watchPlatformChips.join(', '),
+    platformDraft: document.getElementById('w-platform-input')?.value || '',
     status: document.getElementById('w-status')?.value || '',
     rating: document.getElementById('w-rating')?.value || '',
     watchDate: document.getElementById('w-date')?.value || '',
@@ -516,7 +546,9 @@ function renderRelatedUrlBadges(rawUrl) {
 
 
 function buildWatchTagCounts(field) {
-  const master = field === 'cast' ? serverWatchCastTags : serverWatchStaffTags;
+  const master = field === 'cast'
+    ? serverWatchCastTags
+    : (field === 'staff' ? serverWatchStaffTags : serverWatchPlatformTags);
   if (Array.isArray(master) && master.length > 0) {
     return master;
   }
@@ -727,6 +759,7 @@ function openWatchModal() {
   editingWatch = null;
   watchCastChips = [];
   watchStaffChips = [];
+  watchPlatformChips = [];
   document.getElementById('watch-modal-title').textContent = '🎬 鑑賞記録を追加';
   document.getElementById('btn-save-watch').textContent = '保存する';
   document.getElementById('btn-delete-watch').style.display = 'none';
@@ -736,12 +769,13 @@ function openWatchModal() {
   document.getElementById('w-wiki').checked = true;
   document.getElementById('w-title').value = '';
   document.getElementById('w-cat').value = 'ドラマ';
-  document.getElementById('w-plat').value = '';
   document.getElementById('w-status').value = '進行中';
   document.getElementById('w-rating').value = '';
   document.getElementById('w-date').value = getLocalTodayIso();
   document.getElementById('w-memo').value = '';
   document.getElementById('w-year').value = '';
+  document.getElementById('w-platform-input').value = '';
+  document.getElementById('w-platform-warn').textContent = '';
   document.getElementById('w-cast-input').value = '';
   document.getElementById('w-staff-input').value = '';
   document.getElementById('w-cast-warn').textContent = '';
@@ -750,6 +784,7 @@ function openWatchModal() {
   document.getElementById('w-url').value = '';
   const notionWrap = document.getElementById('w-notion-wrap');
   if (notionWrap) notionWrap.style.display = 'none';
+  renderWatchPersonChips('platform');
   renderWatchPersonChips('cast');
   renderWatchPersonChips('staff');
   watchEditSnapshot = captureWatchModalState();
@@ -762,6 +797,7 @@ function openEditWatchModal(row, id) {
   editingWatch = item;
   watchCastChips = parsePersonTags(item.cast);
   watchStaffChips = parsePersonTags(item.staff);
+  watchPlatformChips = parsePersonTags(item.platform);
   document.getElementById('watch-modal-title').textContent = '✏️ 鑑賞記録を編集';
   document.getElementById('btn-save-watch').textContent = '変更を保存する';
   document.getElementById('btn-delete-watch').style.display = 'block';
@@ -771,12 +807,13 @@ function openEditWatchModal(row, id) {
   document.getElementById('w-wiki').checked = false;
   document.getElementById('w-title').value = sanitizeDisplayText(item.title || '');
   document.getElementById('w-cat').value = item.category || 'その他';
-  document.getElementById('w-plat').value = item.platform || '';
   document.getElementById('w-status').value = item.status || '進行中';
   document.getElementById('w-rating').value = item.rating || '';
   document.getElementById('w-date').value = item.watchDate || '';
   document.getElementById('w-memo').value = sanitizeDisplayText(item.memo || '');
   document.getElementById('w-year').value = item.releaseYear || '';
+  document.getElementById('w-platform-input').value = '';
+  document.getElementById('w-platform-warn').textContent = '';
   document.getElementById('w-cast-input').value = '';
   document.getElementById('w-staff-input').value = '';
   document.getElementById('w-cast-warn').textContent = '';
@@ -793,6 +830,7 @@ function openEditWatchModal(row, id) {
       notionWrap.style.display = 'none';
     }
   }
+  renderWatchPersonChips('platform');
   renderWatchPersonChips('cast');
   renderWatchPersonChips('staff');
   watchEditSnapshot = captureWatchModalState();
@@ -804,7 +842,8 @@ async function submitWatch() {
   const title = sanitizeDisplayText(document.getElementById('w-title').value).trim();
   if (!title) { alert('タイトルを入力してください'); return; }
 
-  // 入力欄に残っている未確定の出演者・スタッフをチップへ反映
+  // 入力欄に残っている未確定のプラットフォーム・出演者・スタッフをチップへ反映
+  addWatchPersonFromInput('platform');
   addWatchPersonFromInput('cast');
   addWatchPersonFromInput('staff');
 
@@ -813,7 +852,7 @@ async function submitWatch() {
   const payload = {
     title,
     category: document.getElementById('w-cat').value,
-    platform: document.getElementById('w-plat').value,
+    platform: watchPlatformChips.join(', '),
     status: document.getElementById('w-status').value,
     rating: document.getElementById('w-rating').value,
     watchDate: document.getElementById('w-date').value,
@@ -1109,15 +1148,15 @@ async function confirmApplyWikiCandidate(index) {
     if (editingWatch && ((updated.row && Number(editingWatch.row) === Number(updated.row)) || String(editingWatch.id) === String(updated.id))) {
       editingWatch = updated;
       const yearEl = document.getElementById('w-year');
-      const platEl = document.getElementById('w-plat');
       const sumEl = document.getElementById('w-summary');
       const urlEl = document.getElementById('w-url');
       if (yearEl) yearEl.value = updated.releaseYear || '';
-      if (platEl) platEl.value = updated.platform || '';
       if (sumEl) sumEl.value = sanitizeDisplayText(updated.summary || '');
       if (urlEl) urlEl.value = updated.relatedUrl || '';
+      watchPlatformChips = parsePersonTags(updated.platform || '');
       watchCastChips = parsePersonTags(updated.cast || '');
       watchStaffChips = parsePersonTags(updated.staff || '');
+      renderWatchPersonChips('platform');
       renderWatchPersonChips('cast');
       renderWatchPersonChips('staff');
       watchEditSnapshot = captureWatchModalState();
@@ -1137,12 +1176,18 @@ async function confirmApplyWikiCandidate(index) {
 }
 
 // ============================================================
-// 3-60: 鑑賞記録のタグ検索ピッカー・適用中タグバー・人物チップ逆引き
+// 3-60 / 3-62: 鑑賞記録のタグ検索ピッカー・適用中タグバー・チップ逆引き
 // ============================================================
 function getWatchTagMasterList(type) {
-  return type === 'staff'
-    ? (Array.isArray(serverWatchStaffTags) ? serverWatchStaffTags : [])
-    : (Array.isArray(serverWatchCastTags) ? serverWatchCastTags : []);
+  if (type === 'staff') return Array.isArray(serverWatchStaffTags) ? serverWatchStaffTags : [];
+  if (type === 'platform') return Array.isArray(serverWatchPlatformTags) ? serverWatchPlatformTags : [];
+  return Array.isArray(serverWatchCastTags) ? serverWatchCastTags : [];
+}
+
+function getWatchSelectedTagList(type) {
+  if (type === 'staff') return watchSelectedStaffTags;
+  if (type === 'platform') return watchSelectedPlatformTags;
+  return watchSelectedCastTags;
 }
 
 function renderActiveWatchTagBar() {
@@ -1155,6 +1200,7 @@ function renderActiveWatchTagBar() {
   const chipsHtml = [
     ...watchSelectedCastTags.map(name => `<button type="button" class="active-tag-chip" data-tag-type="cast" data-tag-name="${esc(name)}" onclick="onActiveWatchTagChipTap(this)" title="${esc(name)}を解除">👥 ${esc(name)} ×</button>`),
     ...watchSelectedStaffTags.map(name => `<button type="button" class="active-tag-chip staff" data-tag-type="staff" data-tag-name="${esc(name)}" onclick="onActiveWatchTagChipTap(this)" title="${esc(name)}を解除">🎬 ${esc(name)} ×</button>`),
+    ...watchSelectedPlatformTags.map(name => `<button type="button" class="active-tag-chip platform" data-tag-type="platform" data-tag-name="${esc(name)}" onclick="onActiveWatchTagChipTap(this)" title="${esc(name)}を解除">📺 ${esc(name)} ×</button>`),
   ].join('');
 
   if (bar) {
@@ -1178,11 +1224,13 @@ function renderActiveWatchTagBar() {
 }
 
 function setWatchTagPickerTab(tab) {
-  watchTagPickerTab = tab === 'staff' ? 'staff' : 'cast';
+  watchTagPickerTab = tab === 'staff' ? 'staff' : (tab === 'platform' ? 'platform' : 'cast');
   const castTab = document.getElementById('watch-tag-tab-cast');
   const staffTab = document.getElementById('watch-tag-tab-staff');
+  const platTab = document.getElementById('watch-tag-tab-platform');
   if (castTab) castTab.classList.toggle('active', watchTagPickerTab === 'cast');
   if (staffTab) staffTab.classList.toggle('active', watchTagPickerTab === 'staff');
+  if (platTab) platTab.classList.toggle('active', watchTagPickerTab === 'platform');
   renderWatchTagPickerList();
 }
 
@@ -1192,7 +1240,7 @@ function renderWatchTagPickerList() {
   const inputEl = document.getElementById('watch-tag-filter-input');
   const filterQ = inputEl ? String(inputEl.value || '').trim().toLowerCase() : '';
   const master = getWatchTagMasterList(watchTagPickerTab);
-  const selectedArr = watchTagPickerTab === 'staff' ? watchSelectedStaffTags : watchSelectedCastTags;
+  const selectedArr = getWatchSelectedTagList(watchTagPickerTab);
 
   const filtered = filterQ
     ? master.filter(t => String(t.name || '').toLowerCase().includes(filterQ))
@@ -1203,7 +1251,9 @@ function renderWatchTagPickerList() {
     return;
   }
 
-  const clsBase = watchTagPickerTab === 'staff' ? 'tag-picker-item staff' : 'tag-picker-item';
+  const clsBase = watchTagPickerTab === 'staff'
+    ? 'tag-picker-item staff'
+    : (watchTagPickerTab === 'platform' ? 'tag-picker-item platform' : 'tag-picker-item');
   listEl.innerHTML = filtered.map(t => {
     const isSel = selectedArr.includes(t.name);
     return `<button type="button" class="${clsBase}${isSel ? ' selected' : ''}" data-tag-type="${watchTagPickerTab}" data-tag-name="${esc(t.name)}" onclick="onWatchTagPickerItemTap(this)"><span>${esc(t.name)}</span><span class="tag-picker-count">(${Number(t.count || 0)})</span></button>`;
@@ -1227,7 +1277,7 @@ function closeWatchTagPickerModal() {
 function toggleWatchTagFilter(type, name) {
   const tagName = String(name || '').trim();
   if (!tagName) return;
-  const list = type === 'staff' ? watchSelectedStaffTags : watchSelectedCastTags;
+  const list = getWatchSelectedTagList(type);
   const idx = list.indexOf(tagName);
   if (idx >= 0) {
     list.splice(idx, 1);
@@ -1252,6 +1302,7 @@ function onActiveWatchTagChipTap(el) {
 function clearWatchTagFilters() {
   watchSelectedCastTags = [];
   watchSelectedStaffTags = [];
+  watchSelectedPlatformTags = [];
   renderActiveWatchTagBar();
   renderWatchTagPickerList();
   return runWatchServerQuery();
@@ -1262,6 +1313,7 @@ function searchWatchByPersonChip(type, name) {
   if (!tagName) return;
   watchSelectedCastTags = type === 'cast' ? [tagName] : [];
   watchSelectedStaffTags = type === 'staff' ? [tagName] : [];
+  watchSelectedPlatformTags = type === 'platform' ? [tagName] : [];
   if (activeDetailView && activeDetailView.type === 'watch') {
     closeWatchDetailView(false);
   }
