@@ -441,6 +441,149 @@ function hasUnsavedDiaryModalChanges() {
   return captureDiaryModalState() !== diaryEditSnapshot;
 }
 
+const DIARY_AUTODRAFT_PREFIX = 'lifelog_diary_autodraft_v1:';
+const DIARY_AUTODRAFT_DEBOUNCE_MS = 400;
+let diaryAutoDraftTimer = null;
+let activeDiaryAutoDraftKey = null;
+let diaryAutoDraftListenersInstalled = false;
+
+function getDiaryAutoDraftKey(date, entryId) {
+  const d = String(date || '').trim() || 'unknown';
+  const idPart = entryId !== null && entryId !== undefined && String(entryId).trim() !== ''
+    ? String(entryId).trim()
+    : 'new';
+  return `${DIARY_AUTODRAFT_PREFIX}${d}::${idPart}`;
+}
+
+function collectDiaryModalDraftData() {
+  return {
+    date: document.getElementById('d-date')?.value || '',
+    time: document.getElementById('d-time')?.value || '',
+    title: document.getElementById('d-title')?.value || '',
+    body: document.getElementById('d-body')?.value || '',
+    locations: diaryLocations.map(l => ({ name: l.name, lat: l.lat, lng: l.lng })),
+    locDraft: document.getElementById('d-loc')?.value || '',
+    mealType: document.getElementById('d-meal-type')?.value || '',
+    cal: document.getElementById('d-cal')?.value || '',
+    p: document.getElementById('d-p')?.value || '',
+    f: document.getElementById('d-f')?.value || '',
+    c: document.getElementById('d-c')?.value || '',
+    advice: document.getElementById('d-nut-advice')?.value || '',
+    entryId: editingDiary ? String(editingDiary.id || '') : '',
+    savedAt: Date.now(),
+  };
+}
+
+function saveDiaryAutoDraftNow(opts = {}) {
+  if (diaryAutoDraftTimer) {
+    clearTimeout(diaryAutoDraftTimer);
+    diaryAutoDraftTimer = null;
+  }
+  const modal = typeof document !== 'undefined' ? document.getElementById('modal-diary') : null;
+  if (!opts.force && (!modal || !modal.classList.contains('open'))) return false;
+  const data = collectDiaryModalDraftData();
+  const key = getDiaryAutoDraftKey(data.date, editingDiary ? editingDiary.id : 'new');
+  if (activeDiaryAutoDraftKey && activeDiaryAutoDraftKey !== key) {
+    try { localStorage.removeItem(activeDiaryAutoDraftKey); } catch (_) {}
+  }
+  activeDiaryAutoDraftKey = key;
+  if (!opts.force && !hasUnsavedDiaryModalChanges()) {
+    try { localStorage.removeItem(key); } catch (_) {}
+    return false;
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function scheduleDiaryAutoDraftSave() {
+  const modal = typeof document !== 'undefined' ? document.getElementById('modal-diary') : null;
+  if (!modal || !modal.classList.contains('open')) return;
+  if (diaryAutoDraftTimer) clearTimeout(diaryAutoDraftTimer);
+  diaryAutoDraftTimer = setTimeout(() => {
+    diaryAutoDraftTimer = null;
+    saveDiaryAutoDraftNow();
+  }, DIARY_AUTODRAFT_DEBOUNCE_MS);
+}
+
+function loadDiaryAutoDraft(date, entryId) {
+  const key = getDiaryAutoDraftKey(date, entryId);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearDiaryAutoDraft(date, entryId, extraKey) {
+  if (diaryAutoDraftTimer) {
+    clearTimeout(diaryAutoDraftTimer);
+    diaryAutoDraftTimer = null;
+  }
+  const keys = new Set();
+  if (date !== undefined || entryId !== undefined) {
+    keys.add(getDiaryAutoDraftKey(date, entryId));
+  }
+  if (extraKey) keys.add(extraKey);
+  if (activeDiaryAutoDraftKey) keys.add(activeDiaryAutoDraftKey);
+  keys.forEach(k => {
+    try { localStorage.removeItem(k); } catch (_) {}
+  });
+  activeDiaryAutoDraftKey = null;
+}
+
+function applyDiaryAutoDraftToModal(draft) {
+  if (!draft || typeof draft !== 'object') return false;
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el && val !== undefined && val !== null) el.value = val;
+  };
+  if (draft.date) setVal('d-date', draft.date);
+  if (draft.time !== undefined) setVal('d-time', draft.time);
+  if (draft.title !== undefined) setVal('d-title', draft.title);
+  if (draft.body !== undefined) setVal('d-body', draft.body);
+  if (draft.locDraft !== undefined) setVal('d-loc', draft.locDraft);
+  if (draft.mealType !== undefined) setVal('d-meal-type', draft.mealType);
+  if (draft.cal !== undefined) setVal('d-cal', draft.cal);
+  if (draft.p !== undefined) setVal('d-p', draft.p);
+  if (draft.f !== undefined) setVal('d-f', draft.f);
+  if (draft.c !== undefined) setVal('d-c', draft.c);
+  if (draft.advice !== undefined) setVal('d-nut-advice', draft.advice);
+  if (Array.isArray(draft.locations)) {
+    diaryLocations = draft.locations.map(l => ({
+      name: String((l && l.name) || '').trim(),
+      lat: (l && l.lat !== undefined) ? l.lat : null,
+      lng: (l && l.lng !== undefined) ? l.lng : null,
+    })).filter(l => l.name);
+    if (typeof renderLocationChips === 'function') renderLocationChips();
+  }
+  const bodyEl = document.getElementById('d-body');
+  if (bodyEl && typeof autoResizeTextarea === 'function') {
+    autoResizeTextarea(bodyEl, 220);
+  }
+  return true;
+}
+
+function installDiaryAutoDraftListeners() {
+  if (diaryAutoDraftListenersInstalled || typeof document === 'undefined') return;
+  const modal = document.getElementById('modal-diary');
+  if (!modal || typeof modal.addEventListener !== 'function') return;
+  diaryAutoDraftListenersInstalled = true;
+  const onFieldMutate = (e) => {
+    const t = e && e.target;
+    if (!t || t.id === 'd-photos') return;
+    scheduleDiaryAutoDraftSave();
+  };
+  modal.addEventListener('input', onFieldMutate);
+  modal.addEventListener('change', onFieldMutate);
+}
+
 function buildDiaryCardHtml(d) {
   const placeholder = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const ids = d.imageIds || [];
@@ -604,7 +747,14 @@ function openDiaryModal() {
   renderEditExistingPhotos(null);
   resetLocationPicker();
   showLocationHistory();
+  const draftDate = document.getElementById('d-date').value;
   diaryEditSnapshot = captureDiaryModalState();
+  activeDiaryAutoDraftKey = getDiaryAutoDraftKey(draftDate, 'new');
+  const savedDraft = loadDiaryAutoDraft(draftDate, 'new');
+  if (savedDraft) {
+    applyDiaryAutoDraftToModal(savedDraft);
+    showToast('下書きを復元しました', 'info', null, 3000);
+  }
   document.getElementById('modal-diary').classList.add('open');
 }
 
@@ -639,6 +789,12 @@ function openEditDiaryModal(row, id) {
   resetLocationPicker();
   showLocationHistory();
   diaryEditSnapshot = captureDiaryModalState();
+  activeDiaryAutoDraftKey = getDiaryAutoDraftKey(entry.date, entry.id);
+  const savedDraft = loadDiaryAutoDraft(entry.date, entry.id);
+  if (savedDraft) {
+    applyDiaryAutoDraftToModal(savedDraft);
+    showToast('下書きを復元しました', 'info', null, 3000);
+  }
   document.getElementById('modal-diary').classList.add('open');
 }
 
@@ -749,6 +905,11 @@ async function submitDiary() {
     payload.removeUrls = Array.from(removedPhotoUrls);
   }
   const actionName = isEdit ? 'updateDiary' : 'addDiary';
+  const draftDate = dateVal;
+  const draftEntryId = isEdit ? targetDiary.id : 'new';
+  const prevAutoDraftKey = activeDiaryAutoDraftKey;
+  // サーバー保存成功まで自動下書きも確実に保持（失敗時はそのまま残る）
+  saveDiaryAutoDraftNow({ force: true });
   // 成功が確認できるまで端末内（localStorage）に下書きを永続保持
   savePendingDiaryDraft({ action: actionName, payload, savedAt: Date.now() });
 
@@ -778,16 +939,16 @@ async function submitDiary() {
     nutritionAdvice: payload.nutritionAdvice,
   };
 
+  editingDiary = null;
+  diaryEditSnapshot = null;
+  closeModals(true);
   if (isEdit) {
     const idx = diaryData.findIndex(x => (targetDiary.row && x.row === targetDiary.row) || String(x.id) === String(targetDiary.id));
     if (idx >= 0) diaryData[idx] = optimisticItem;
   } else {
     diaryData.unshift(optimisticItem);
-    switchTab('diary');
+    switchTab('diary', { skipUnsavedCheck: true });
   }
-  editingDiary = null;
-  diaryEditSnapshot = null;
-  closeModals(true);
   renderDiary();
   if (activeDetailView && activeDetailView.type === 'diary' && isEdit) {
     renderDiaryDetailView(optimisticItem);
@@ -800,6 +961,7 @@ async function submitDiary() {
       const res = await apiPost(actionName, payload);
       if (!res || !res.ok) throw new Error((res && res.error) || '保存に失敗しました');
       clearPendingDiaryDraft();
+      clearDiaryAutoDraft(draftDate, draftEntryId, prevAutoDraftKey);
       if (res.failedPhotos && res.failedPhotos.length > 0) {
         alert(`日記は保存されましたが、以下の写真アップロードに失敗しました:\n${res.failedPhotos.join(', ')}`);
       }
@@ -851,6 +1013,7 @@ async function deleteCurrentDiary() {
   try {
     const res = await apiPost('deleteDiary', { row: target.row, id: target.id });
     if (!res || !res.ok) throw new Error((res && res.error) || '削除に失敗しました');
+    clearDiaryAutoDraft(target.date, target.id);
     showToast('日記を削除しました', 'success', null, 2200);
   } catch (err) {
     diaryData = snapshot;

@@ -613,6 +613,7 @@ function addDiaryLocation(item) {
     diaryLocations.push(obj);
   }
   renderLocationChips();
+  if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
   return action;
 }
 
@@ -632,11 +633,13 @@ function moveDiaryLocation(idx, delta) {
   diaryLocations[idx] = diaryLocations[ni];
   diaryLocations[ni] = tmp;
   renderLocationChips();
+  if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
 }
 
 function removeDiaryLocation(idx) {
   diaryLocations.splice(idx, 1);
   renderLocationChips();
+  if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
 }
 
 

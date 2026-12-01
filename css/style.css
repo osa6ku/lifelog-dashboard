@@ -147,6 +147,7 @@
     .modal-backdrop {
       display: none; position: fixed; inset: 0; z-index: 50;
       background: rgba(0,0,0,0.45); align-items: flex-end; justify-content: center;
+      overscroll-behavior: none; touch-action: pan-y;
     }
     .modal-backdrop.open { display: flex; }
     .modal {
@@ -160,6 +161,10 @@
     .field input, .field select, .field textarea {
       width: 100%; padding: 10px; border: 1px solid var(--border);
       border-radius: 10px; font-size: 15px; font-family: inherit;
+    }
+    .field textarea {
+      touch-action: pan-y;
+      overscroll-behavior: contain;
     }
     .loading { text-align: center; padding: 32px; color: var(--muted); }
     .thumb-strip {
@@ -309,6 +314,7 @@
       border: 1.5px solid var(--primary); border-radius: 8px;
       font-size: 14px; line-height: 1.6; font-family: inherit;
       resize: vertical; background: #fff; color: var(--text); box-sizing: border-box;
+      touch-action: pan-y; overscroll-behavior: contain;
     }
     .inline-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
     .tag-suggest-box {

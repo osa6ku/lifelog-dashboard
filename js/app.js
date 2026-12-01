@@ -55,6 +55,22 @@ function shouldPreventSwipeGesture({ type, clientX, startX, startY, clientY, isE
   return false;
 }
 
+function isInsideOpenDiaryEditor(target) {
+  if (!target || typeof target.closest !== 'function') return false;
+  return Boolean(target.closest('#modal-diary.open, .inline-edit-wrap'));
+}
+
+function shouldPreventDiaryEditEdgeSwipe({ type, clientX, startX, startY, clientY, innerWidth, inDiaryEditor }) {
+  // touchstart では絶対に preventDefault しない（タップ・縦スクロール・テキスト入力を阻害しないため）
+  if (type !== 'touchmove' || !inDiaryEditor) return false;
+  const w = Number(innerWidth || 0);
+  const edgeStart = startX < SWIPE_EDGE_GUARD_PX || (w > 0 && startX > w - SWIPE_EDGE_GUARD_PX);
+  if (!edgeStart) return false;
+  const dx = Math.abs(clientX - startX);
+  const dy = Math.abs(clientY - startY);
+  return dx > 24 && dx > dy * 2;
+}
+
 let swipeGuardInstalled = false;
 function installNavigationSwipeGuard() {
   if (swipeGuardInstalled || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
@@ -63,17 +79,20 @@ function installNavigationSwipeGuard() {
   let startY = 0;
   let isEdge = false;
   let isExcluded = false;
+  let inDiaryEditor = false;
 
   document.addEventListener('touchstart', (e) => {
     if (!e.touches || e.touches.length !== 1) {
       isEdge = false;
       isExcluded = true;
+      inDiaryEditor = false;
       return;
     }
     const t = e.touches[0];
     startX = t.clientX;
     startY = t.clientY;
     isExcluded = isSwipeGuardExcludedTarget(e.target);
+    inDiaryEditor = isInsideOpenDiaryEditor(e.target);
     isEdge = isSwipeEdgeStart(
       t.clientX,
       typeof window !== 'undefined' ? window.innerWidth : 0,
@@ -84,6 +103,7 @@ function installNavigationSwipeGuard() {
   document.addEventListener('touchmove', (e) => {
     if (!e.touches || e.touches.length !== 1) return;
     const t = e.touches[0];
+    const innerWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
     const shouldBlock = shouldPreventSwipeGesture({
       type: 'touchmove',
       clientX: t.clientX,
@@ -92,11 +112,44 @@ function installNavigationSwipeGuard() {
       startY,
       isExcluded,
       isEdge,
+    }) || shouldPreventDiaryEditEdgeSwipe({
+      type: 'touchmove',
+      clientX: t.clientX,
+      clientY: t.clientY,
+      startX,
+      startY,
+      innerWidth,
+      inDiaryEditor,
     });
     if (shouldBlock && e.cancelable) {
       e.preventDefault();
     }
   }, { passive: false });
+}
+
+function hasUnsavedDiaryWork() {
+  const diaryModal = typeof document !== 'undefined' ? document.getElementById('modal-diary') : null;
+  if (diaryModal && diaryModal.classList.contains('open') && typeof hasUnsavedDiaryModalChanges === 'function' && hasUnsavedDiaryModalChanges()) {
+    return true;
+  }
+  if (typeof activeInlineEdit !== 'undefined' && activeInlineEdit && activeInlineEdit.type === 'diary' && typeof hasUnsavedInlineChanges === 'function' && hasUnsavedInlineChanges()) {
+    return true;
+  }
+  return false;
+}
+
+let beforeUnloadGuardInstalled = false;
+function installUnsavedDiaryBeforeUnloadGuard() {
+  if (beforeUnloadGuardInstalled || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  beforeUnloadGuardInstalled = true;
+  window.addEventListener('beforeunload', (e) => {
+    if (!hasUnsavedDiaryWork()) return;
+    if (typeof saveDiaryAutoDraftNow === 'function') {
+      try { saveDiaryAutoDraftNow(); } catch (_) {}
+    }
+    e.preventDefault();
+    e.returnValue = '';
+  });
 }
 
 let imeTrackerInstalled = false;
@@ -113,7 +166,11 @@ function installImeCompositionTracker() {
 
 window.onload = () => {
   installNavigationSwipeGuard();
+  installUnsavedDiaryBeforeUnloadGuard();
   installImeCompositionTracker();
+  if (typeof installDiaryAutoDraftListeners === 'function') {
+    installDiaryAutoDraftListeners();
+  }
   const today = getLocalTodayIso();
   document.getElementById('w-date').value = today;
   document.getElementById('d-date').value = today;
@@ -166,7 +223,17 @@ async function forceAppUpdate() {
   location.replace(`${location.pathname}?v=${Date.now()}`);
 }
 
-function switchTab(tab) {
+function switchTab(tab, opts = {}) {
+  if (!opts.skipUnsavedCheck && hasUnsavedDiaryWork()) {
+    if (!confirm('編集中の未保存内容があります。破棄してタブを切り替えますか？')) return;
+    if (typeof clearDiaryAutoDraft === 'function') clearDiaryAutoDraft();
+    closeModals(true);
+    if (typeof activeInlineEdit !== 'undefined' && activeInlineEdit && activeInlineEdit.type === 'diary') {
+      activeInlineEdit = null;
+      inlineDiaryLocations = [];
+      inlineDiaryOrigCoords = new Map();
+    }
+  }
   if (activeDetailView && activeDetailView.type !== tab) {
     if (activeDetailView.type === 'diary') closeDiaryDetailView(false);
     else if (activeDetailView.type === 'watch') closeWatchDetailView(false);
@@ -215,6 +282,7 @@ function closeModals(force = false) {
     const diaryModal = document.getElementById('modal-diary');
     if (diaryModal && diaryModal.classList.contains('open') && typeof hasUnsavedDiaryModalChanges === 'function' && hasUnsavedDiaryModalChanges()) {
       if (!confirm('編集中の未保存内容があります。破棄して閉じますか？')) return;
+      if (typeof clearDiaryAutoDraft === 'function') clearDiaryAutoDraft();
     }
   }
   watchEditSnapshot = null;
