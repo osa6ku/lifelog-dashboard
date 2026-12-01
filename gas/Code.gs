@@ -49,6 +49,12 @@ function doGet(e) {
         const full = String(params.full || '') === '1';
         return jsonResponse_(getImageDataUrl_(fileId, full));
       }
+      if (api === 'osmQueue') {
+        return jsonResponse_(getOsmQueueSummary_());
+      }
+      if (api === 'coordlessDiaries') {
+        return jsonResponse_(findCoordlessDiariesByExactName_(params.spotName || ''));
+      }
     } catch (err) {
       console.error('[doGet error]', {
         api,
@@ -97,6 +103,7 @@ function doPost(e) {
     if (action === 'batchUpdateDiaryLocations') return jsonResponse_(batchUpdateDiaryLocations(p));
     if (action === 'batchUpdateWatchMemos') return jsonResponse_(batchUpdateWatchMemos(p));
     if (action === 'enqueueOsmNode') return jsonResponse_(enqueueOsmNode_(p));
+    if (action === 'backfillSpotCoords') return jsonResponse_(backfillSameNameSpotCoords_(p));
     return jsonResponse_({ ok: false, error: 'Unknown action: ' + action });
   } catch (err) {
     console.error('[doPost error]', {

@@ -88,12 +88,178 @@ test('3-66 unmatched location prompt, 5-category OSM tag mapping, immediate diar
   };
   await ctx.confirmOsmRegisterModal();
 
+  // In edit mode (3-67 cross-review ③), coords update immediately on diary chip while OSM enqueue is deferred until diary Save
+  assert.equal(posted.length, 0, 'edit mode must defer OSM enqueue until diary save');
+  const locsAfterConfirm = vm.runInContext('diaryLocations', ctx);
+  const curry = locsAfterConfirm.find(l => l.name === '欧風カリーM');
+  assert.ok(curry && curry.lat === 35.701234 && curry.lng === 139.774567, 'confirmed coords must immediately persist on diary spot');
+
+  // Flushing on diary save attempts enqueue and preserves diary coords even when enqueue fails
+  const pending = ctx.takePendingOsmQueueItems();
+  assert.equal(pending.length, 1);
+  await ctx.flushPendingOsmQueueItems({ items: pending, diaryId: 'd1', diaryDate: '2026-12-01', savedLocations: locsAfterConfirm });
   assert.equal(posted.length, 1);
   assert.equal(posted[0].action, 'enqueueOsmNode');
   assert.equal(posted[0].payload.category, 'レストラン');
-  const locsAfterConfirm = vm.runInContext('diaryLocations', ctx);
-  const curry = locsAfterConfirm.find(l => l.name === '欧風カリーM');
-  assert.ok(curry && curry.lat === 35.701234 && curry.lng === 139.774567, 'confirmed coords must immediately persist on diary spot even when enqueue fails');
+});
+
+test('3-67 view-mode coordless menu, badge non-GPS launch, map search, search fallback, and duplicate guard', async () => {
+  let gpsCalled = false;
+  let openedUrl = '';
+  const { ctx, elements } = loadFrontendContext({
+    navigator: {
+      geolocation: {
+        getCurrentPosition() { gpsCalled = true; },
+      },
+    },
+    extraGlobals: {
+      open(url) { openedUrl = url; },
+    },
+  });
+
+  // 1) View-mode coordless badge tap opens menu with Google Maps search option preserved (cross-review ⑤)
+  ctx.onCoordlessBadgeTap({ preventDefault() {}, stopPropagation() {} }, '欧風カリーM', 'd10', '2026-12-01', 10);
+  assert.equal(elements.get('modal-coordless-menu').classList.contains('open'), true);
+  ctx.openCoordlessGoogleMapsSearch();
+  assert.ok(openedUrl.includes('google.com/maps/search') && openedUrl.includes(encodeURIComponent('欧風カリーM')));
+  assert.equal(elements.get('modal-coordless-menu').classList.contains('open'), false);
+
+  // 2) Opening OSM modal via coordless badge does NOT force device GPS (cross-review ①)
+  ctx.apiGet = async (params) => {
+    if (params.api === 'osmQueue') return { ok: true, items: [] };
+    return { ok: true };
+  };
+  ctx.onCoordlessBadgeTap({ preventDefault() {}, stopPropagation() {} }, '欧風カリーM', 'd10', '2026-12-01', 10);
+  ctx.openOsmRegisterFromCoordlessMenu();
+  assert.equal(elements.get('modal-osm-register').classList.contains('open'), true);
+  assert.equal(gpsCalled, false, 'badge launch must not force device GPS');
+
+  // 3) Map search box inside OSM modal moves coordinates to searched station/address
+  elements.get('osm-reg-map-search').value = '浅草橋駅';
+  ctx.searchLocationCandidatesByKeyword = async () => ({
+    items: [{ name: '浅草橋駅', lat: 35.6974, lng: 139.7861 }],
+    sourceName: 'Nominatim',
+    relaxedQuery: '',
+  });
+  await ctx.searchOsmRegisterMapCenter();
+  assert.ok(elements.get('osm-reg-coord-label').textContent.includes('35.697400'));
+
+  // 4) Search fallback button appears when external search has 0 coord hits even if coordless history exists
+  ctx.renderLocationSuggestions([{ name: '欧風カリーM', lat: null, lng: null, sub: '🕒 2026-12-01 の履歴' }], { osmFallbackQuery: '欧風カリーM' });
+  assert.ok(elements.get('loc-suggestions').innerHTML.includes('新規地点としてOSMに登録する'));
+
+  // 5) Duplicate queued/registered spot guard shows banner and skips double enqueue (cross-review ④)
+  ctx.closeOsmRegisterModal();
+  ctx.apiGet = async (params) => {
+    if (params.api === 'osmQueue') {
+      return { ok: true, items: [{ name: '既登録店Z', lat: 35.7123, lng: 139.7789, status: 'done', osmNodeId: '12345' }] };
+    }
+    return { ok: true };
+  };
+  await ctx.refreshOsmQueueCache(true);
+  ctx.openOsmRegisterModal({ name: '既登録店Z', mode: 'modal', rowNum: null, source: 'badge' });
+  assert.equal(elements.get('osm-reg-dup-banner').style.display, 'block');
+  assert.ok(elements.get('osm-reg-dup-banner').textContent.includes('OSM登録済み'));
+  assert.ok(elements.get('osm-reg-coord-label').textContent.includes('35.712300'));
+});
+
+test('3-67 GAS exact-match bulk backfill preserves Column K, prevents duplicate queue rows, and uses www.openstreetmap.org OAuth URL', () => {
+  // Diary DB mock with exact match, fullwidth/case mismatch, already-has-coord, and Column K (=IMAGE())
+  const diaryRows = [
+    ['ID', '日付', '曜日', '時刻', 'タイトル', '本文', '場所', '写真枚数', '写真URL', '写真ID', 'サムネイル', '位置情報JSON'],
+    ['d1', '2026-12-01', '火', '12:00', 'ランチ1', 'カレー', '欧風カリーM', 1, 'u1', 'f1', '=IMAGE("keep1")', JSON.stringify([{ name: '欧風カリーM', lat: null, lng: null }])],
+    ['d2', '2026-11-20', '金', '12:30', 'ランチ2', 'カレー', '欧風カリーM', 1, 'u2', 'f2', '=IMAGE("keep2")', JSON.stringify([{ name: '欧風カリーM', lat: null, lng: null }])],
+    ['d3', '2026-11-10', '火', '12:00', '表記揺れ', 'カレー', '欧風カリーＭ', 0, '', '', '', JSON.stringify([{ name: '欧風カリーＭ', lat: null, lng: null }])],
+  ];
+  const touchedCols = [];
+  const mockDiarySheet = {
+    getLastRow: () => diaryRows.length,
+    getLastColumn: () => diaryRows[0].length,
+    getRange(row, col, numRows = 1, numCols = 1) {
+      return {
+        getValues() {
+          const out = [];
+          for (let r = 0; r < numRows; r++) {
+            out.push((diaryRows[row - 1 + r] || []).slice(col - 1, col - 1 + numCols));
+          }
+          return out;
+        },
+        setValue(v) {
+          touchedCols.push(col);
+          diaryRows[row - 1][col - 1] = v;
+        },
+      };
+    },
+  };
+
+  const queueRows = [
+    ['登録日時', 'キューID', '日記ID', '日記日付', 'スポット名', '緯度', '経度', 'カテゴリ', '補足メモ', 'ステータス', 'OSM Node ID', 'Changeset ID', '結果・エラー詳細', '処理日時'],
+  ];
+  const mockQueueSheet = {
+    getLastRow: () => queueRows.length,
+    getLastColumn: () => queueRows[0].length,
+    appendRow(r) { queueRows.push(r.slice()); },
+    getRange(row, col, numRows = 1, numCols = 1) {
+      return {
+        getValues() {
+          const out = [];
+          for (let r = 0; r < numRows; r++) {
+            out.push((queueRows[row - 1 + r] || []).slice(col - 1, col - 1 + numCols));
+          }
+          return out;
+        },
+      };
+    },
+    setFrozenRows() {},
+  };
+
+  const { ctx } = loadGasContext({
+    scriptProperties: { OSM_CLIENT_ID: 'my_cid' },
+    extraGlobals: {
+      Utilities: { formatDate: () => '2026-12-01 21:30:00' },
+      SpreadsheetApp: {
+        openById: () => ({
+          getSheetByName(name) {
+            if (name === '日記DB') return mockDiarySheet;
+            if (name === 'OSM登録キュー') return mockQueueSheet;
+            return null;
+          },
+          insertSheet: () => mockQueueSheet,
+        }),
+      },
+    },
+  });
+
+  // 1) OAuth authorize URL uses www.openstreetmap.org (never api.openstreetmap.org)
+  const authUrl = ctx.getOsmAuthorizeUrl();
+  assert.ok(authUrl.startsWith('https://www.openstreetmap.org/oauth2/authorize?'));
+
+  // 2) Duplicate enqueue guard
+  const q1 = ctx.enqueueOsmNode_({ name: '欧風カリーM', lat: 35.7012, lng: 139.7745, category: 'レストラン' });
+  const q2 = ctx.enqueueOsmNode_({ name: '欧風カリーM', lat: 35.7012, lng: 139.7745, category: 'レストラン' });
+  assert.equal(q1.alreadyExists, false);
+  assert.equal(q2.alreadyExists, true);
+  assert.equal(queueRows.length, 2, 'duplicate spot must not append a second queue row');
+
+  // 3) Exact-match coordless discovery excludes fullwidth '欧風カリーＭ'
+  const found = ctx.findCoordlessDiariesByExactName_('欧風カリーM');
+  assert.equal(found.entries.length, 2);
+  assert.deepEqual(Array.from(found.entries.map(e => e.id).sort()), ['d1', 'd2']);
+
+  // 4) Bulk backfill respects per-entry targetDiaryIds exclusion & NEVER touches Column K (col 11)
+  const bf = ctx.backfillSameNameSpotCoords_({ spotName: '欧風カリーM', lat: 35.7012, lng: 139.7745, targetDiaryIds: ['d2'] });
+  assert.equal(bf.updatedCount, 1);
+  assert.deepEqual(Array.from(bf.updatedIds), ['d2']);
+  assert.equal(diaryRows[1][10], '=IMAGE("keep1")');
+  assert.equal(diaryRows[2][10], '=IMAGE("keep2")');
+  assert.ok(!touchedCols.includes(11), 'Column K must never be touched');
+  assert.equal(JSON.parse(diaryRows[1][11])[0].lat, null, 'excluded d1 must remain unchanged');
+  assert.equal(JSON.parse(diaryRows[2][11])[0].lat, 35.7012, 'selected d2 must receive coords');
+  assert.equal(JSON.parse(diaryRows[3][11])[0].lat, null, 'fullwidth mismatch d3 must remain unchanged');
+
+  // 5) Setup doc contains O/0 visual caution
+  const docMd = fs.readFileSync(path.join(process.cwd(), 'docs/OSM_OAUTH_SETUP.md'), 'utf8');
+  assert.ok(docMd.includes('`O`') && docMd.includes('`0`'));
 });
 
 test('3-66 GAS Osm.gs enqueues, skips nearby duplicates, creates 1-item-1-changeset nodes, and stops on 401/403 auth error', () => {

@@ -545,6 +545,45 @@
       line-height: 1;
       filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
     }
+    .osm-dup-banner {
+      background: #eff6ff;
+      color: #1e40af;
+      border: 1px solid #93c5fd;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      margin-bottom: 10px;
+    }
+    .osm-fallback-btn {
+      background: #fffbeb !important;
+      color: #92400e;
+      border-top: 1px dashed #f59e0b !important;
+      font-weight: 700;
+    }
+    .osm-backfill-list {
+      max-height: 44vh;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #f9fafb;
+    }
+    .osm-backfill-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .osm-backfill-item:last-child { border-bottom: none; }
+    .osm-backfill-item input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 auto; }
+    .loc-chip.loc-no-coord {
+      background: #fffbeb;
+      border: 1px dashed #f59e0b;
+      color: #92400e;
+    }
     .meal-badge.compact { font-size: 11px; padding: 1px 6px; margin-top: 0; }
     .compact-photo-badge, .compact-more-badge {
       font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px;

@@ -11,6 +11,7 @@
    - **Confidential application:** チェック ON
    - **権限（Permissions）:** `地図を変更する`（`write_api`）のみチェック ON
 3. 発行された **クライアント ID（Client ID）** と **クライアントシークレット（Client Secret）** を控える。
+   - **視認注意:** クライアント ID / シークレットには英大文字の `O`（オー）と数字の `0`（ゼロ）、英小文字の `l`（エル）と英大文字の `I`（アイ）が混在することがあるため、手入力せず必ず画面のコピー機能でそのまま貼り付けてください。
 
 ## 2. GAS の ScriptProperties に認証情報を設定する
 1. GAS エディタ（`https://script.google.com/d/14V2eljnWwG9y-FcL-7zVAEq3woxefdNh1aIhqkemLi3ZUeH5pAL3pEWg/edit`）を開く。

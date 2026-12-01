@@ -98,6 +98,57 @@ function getOrCreateOsmQueueSheet_() {
   return sheet;
 }
 
+function findExistingOsmQueueItemByExactName_(sheet, spotName) {
+  const target = String(spotName || '').trim();
+  if (!target || !sheet) return null;
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return null;
+  const rows = sheet.getRange(2, 1, lastRow - 1, OSM_QUEUE_HEADERS.length).getValues();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    const name = String(r[4] || '').trim();
+    const status = String(r[9] || '').trim();
+    if (name === target && (status === 'pending' || status === 'done' || status === 'skipped_duplicate')) {
+      return {
+        queueId: String(r[1] || ''),
+        name,
+        lat: Number(r[5]),
+        lng: Number(r[6]),
+        category: String(r[7] || 'その他'),
+        status,
+        osmNodeId: String(r[10] || ''),
+        createdAt: String(r[0] || ''),
+      };
+    }
+  }
+  return null;
+}
+
+function getOsmQueueSummary_() {
+  const ss = SpreadsheetApp.openById(DIARY_SS_ID);
+  const sheet = ss.getSheetByName(OSM_QUEUE_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return { ok: true, items: [] };
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, OSM_QUEUE_HEADERS.length).getValues();
+  const byName = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const name = String(r[4] || '').trim();
+    const status = String(r[9] || '').trim();
+    if (!name || (status !== 'pending' && status !== 'done' && status !== 'skipped_duplicate')) continue;
+    byName.set(name, {
+      queueId: String(r[1] || ''),
+      name,
+      lat: Number(r[5]),
+      lng: Number(r[6]),
+      category: String(r[7] || 'その他'),
+      status,
+      osmNodeId: String(r[10] || ''),
+      createdAt: String(r[0] || ''),
+    });
+  }
+  return { ok: true, items: Array.from(byName.values()) };
+}
+
 function enqueueOsmNode_(payload) {
   const p = payload || {};
   const name = String(p.name || '').trim();
@@ -106,6 +157,19 @@ function enqueueOsmNode_(payload) {
   if (!name) return { ok: false, error: 'スポット名が空です' };
   if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
     return { ok: false, error: '有効な緯度・経度が指定されていません' };
+  }
+  const sheet = getOrCreateOsmQueueSheet_();
+  const existing = findExistingOsmQueueItemByExactName_(sheet, name);
+  if (existing) {
+    return {
+      ok: true,
+      alreadyExists: true,
+      queueId: existing.queueId,
+      status: existing.status,
+      lat: existing.lat,
+      lng: existing.lng,
+      osmNodeId: existing.osmNodeId,
+    };
   }
   const category = OSM_CATEGORY_TAG_MAP_[String(p.category || '').trim()]
     ? String(p.category).trim()
@@ -116,14 +180,13 @@ function enqueueOsmNode_(payload) {
   const nowStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
   const queueId = `osm_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 
-  const sheet = getOrCreateOsmQueueSheet_();
   const row = [
     nowStr, queueId, diaryId, diaryDate, name,
     Number(lat.toFixed(7)), Number(lng.toFixed(7)), category, note, 'pending',
     '', '', '', '',
   ];
   sheet.appendRow(row);
-  return { ok: true, queueId, status: 'pending' };
+  return { ok: true, alreadyExists: false, queueId, status: 'pending' };
 }
 
 function getOsmOAuthConfig_() {
@@ -351,47 +414,118 @@ function createOsmNodeWithChangeset_(item, accessToken, apiBase) {
 }
 
 /**
- * 保険的処理：日記DB側の該当スポットに座標が欠けている場合のみ確定座標を書き戻す（K列 =IMAGE() 非接触）
+ * 完全一致のスポット名で「座標なし」のまま残っている日記エントリを全期間から抽出する（3-67）
  */
-function backfillDiaryLocationCoordsIfMissing_(diaryId, spotName, lat, lng) {
-  const idStr = String(diaryId || '').trim();
+function findCoordlessDiariesByExactName_(spotName) {
   const targetName = String(spotName || '').trim();
-  if (!idStr || !targetName || !isFinite(Number(lat)) || !isFinite(Number(lng))) return false;
-  try {
-    const sheet = getSheetByNameOrThrow_(DIARY_SS_ID, DIARY_SHEET_NAME);
-    const lastRow = sheet.getLastRow();
-    const lastCol = sheet.getLastColumn();
-    if (lastRow < 2) return false;
-    const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
-    const idCol = headers.indexOf('ID') + 1;
-    const locCol = headers.indexOf('場所') + 1;
-    const locJsonCol = headers.indexOf('位置情報JSON') + 1;
-    if (idCol < 1 || locJsonCol < 1) return false;
+  if (!targetName) return { ok: true, spotName: '', entries: [] };
+  const sheet = getSheetByNameOrThrow_(DIARY_SS_ID, DIARY_SHEET_NAME);
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  if (lastRow < 2) return { ok: true, spotName: targetName, entries: [] };
 
-    const idVals = sheet.getRange(2, idCol, lastRow - 1, 1).getValues();
-    let rowNum = -1;
-    for (let i = 0; i < idVals.length; i++) {
-      if (String(idVals[i][0] || '').trim() === idStr) {
-        rowNum = i + 2;
-        break;
-      }
-    }
-    if (rowNum < 2) return false;
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
+  const idCol = headers.indexOf('ID') + 1;
+  const dateCol = headers.indexOf('日付') + 1;
+  const titleCol = headers.indexOf('タイトル') + 1;
+  const locCol = headers.indexOf('場所') + 1;
+  const locJsonCol = headers.indexOf('位置情報JSON') + 1;
+  if (idCol < 1 || locCol < 1) return { ok: true, spotName: targetName, entries: [] };
 
-    const rawLocText = locCol >= 1 ? String(sheet.getRange(rowNum, locCol).getValue() || '') : '';
-    const rawLocJson = String(sheet.getRange(rowNum, locJsonCol).getValue() || '');
+  const rows = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+  const entries = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const rawLocText = String(r[locCol - 1] || '');
+    const rawLocJson = locJsonCol >= 1 ? String(r[locJsonCol - 1] || '') : '';
+    const locs = parseDiaryLocations_(rawLocText, rawLocJson);
+    const hasExactCoordless = locs.some(l => l.name === targetName && (l.lat === null || l.lng === null));
+    if (!hasExactCoordless) continue;
+    const rawDate = dateCol >= 1 ? r[dateCol - 1] : '';
+    const dateStr = rawDate instanceof Date
+      ? Utilities.formatDate(rawDate, 'Asia/Tokyo', 'yyyy-MM-dd')
+      : String(rawDate || '').slice(0, 10);
+    entries.push({
+      id: String(r[idCol - 1] || ''),
+      row: i + 2,
+      date: dateStr,
+      title: titleCol >= 1 ? String(r[titleCol - 1] || '') : '',
+    });
+  }
+  entries.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return { ok: true, spotName: targetName, entries };
+}
+
+/**
+ * 完全一致スポット名の「座標なし」日記を一括で座標補完する（位置情報JSON列のみ更新・K列非接触）（3-67）
+ */
+function backfillSameNameSpotCoords_(payload) {
+  const p = payload || {};
+  const targetName = String(p.spotName || '').trim();
+  const lat = Number(p.lat);
+  const lng = Number(p.lng);
+  if (!targetName) return { ok: false, error: 'スポット名が空です' };
+  if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return { ok: false, error: '有効な座標が指定されていません' };
+  }
+  const hasFilter = Array.isArray(p.targetDiaryIds);
+  const idFilter = hasFilter ? new Set(p.targetDiaryIds.map(x => String(x || '').trim()).filter(Boolean)) : null;
+
+  const sheet = getSheetByNameOrThrow_(DIARY_SS_ID, DIARY_SHEET_NAME);
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  if (lastRow < 2) return { ok: true, updatedCount: 0, updatedIds: [] };
+
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
+  const idCol = headers.indexOf('ID') + 1;
+  const locCol = headers.indexOf('場所') + 1;
+  let locJsonCol = headers.indexOf('位置情報JSON') + 1;
+  if (idCol < 1 || locCol < 1) return { ok: false, error: '日記DBの必須列が見つかりません' };
+  if (locJsonCol < 1) {
+    locJsonCol = lastCol + 1;
+    sheet.getRange(1, locJsonCol).setValue('位置情報JSON');
+  }
+
+  const rows = sheet.getRange(2, 1, lastRow - 1, Math.max(lastCol, locJsonCol)).getValues();
+  const updatedIds = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const rowId = String(r[idCol - 1] || '').trim();
+    if (idFilter && !idFilter.has(rowId)) continue;
+    const rawLocText = String(r[locCol - 1] || '');
+    const rawLocJson = String(r[locJsonCol - 1] || '');
     const locs = parseDiaryLocations_(rawLocText, rawLocJson);
     let changed = false;
-    for (let i = 0; i < locs.length; i++) {
-      if (locs[i].name === targetName && (locs[i].lat === null || locs[i].lng === null)) {
-        locs[i].lat = Number(lat);
-        locs[i].lng = Number(lng);
+    for (let j = 0; j < locs.length; j++) {
+      // 完全一致のみ対象（表記揺れ・全角半角違いは含めない）
+      if (locs[j].name === targetName && (locs[j].lat === null || locs[j].lng === null)) {
+        locs[j].lat = Number(lat.toFixed(7));
+        locs[j].lng = Number(lng.toFixed(7));
         changed = true;
       }
     }
-    if (!changed) return false;
-    sheet.getRange(rowNum, locJsonCol).setValue(JSON.stringify(locs));
-    return true;
+    if (changed) {
+      // 位置情報JSON列のみ更新し、K列（=IMAGE() 等）には一切触れない
+      sheet.getRange(i + 2, locJsonCol).setValue(JSON.stringify(locs));
+      updatedIds.push(rowId);
+    }
+  }
+  return { ok: true, updatedCount: updatedIds.length, updatedIds };
+}
+
+/**
+ * 保険的処理：日記DB側の該当スポットおよび同名の未座標スポットに確定座標を書き戻す（K列 =IMAGE() 非接触）
+ */
+function backfillDiaryLocationCoordsIfMissing_(diaryId, spotName, lat, lng) {
+  const targetName = String(spotName || '').trim();
+  if (!targetName || !isFinite(Number(lat)) || !isFinite(Number(lng))) return false;
+  try {
+    const res = backfillSameNameSpotCoords_({
+      spotName: targetName,
+      lat: Number(lat),
+      lng: Number(lng),
+    });
+    return Boolean(res && res.ok && res.updatedCount > 0);
   } catch (err) {
     console.error('[OSM backfill diary coords error]', String(err));
     return false;

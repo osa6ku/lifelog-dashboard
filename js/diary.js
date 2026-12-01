@@ -182,6 +182,7 @@ function cancelInlineEdit() {
   if (hasUnsavedInlineChanges()) {
     if (!confirm('未保存の変更を破棄して元の表示に戻しますか？')) return;
   }
+  if (typeof clearPendingOsmQueueItems === 'function') clearPendingOsmQueueItems();
   activeInlineEdit = null;
   inlineDiaryLocations = [];
   inlineDiaryOrigCoords = new Map();
@@ -239,6 +240,7 @@ async function saveInlineDiary(row, opts = {}) {
   };
 
   // 成功確認まで端末内（localStorage）に下書きを永続保持し、失敗しても入力を絶対に失わない
+  const pendingOsmForSave = typeof takePendingOsmQueueItems === 'function' ? takePendingOsmQueueItems() : [];
   savePendingDiaryDraft({ action: 'updateDiary', payload, savedAt: Date.now() });
   showToast('日記を保存中...', 'info', null, 0);
 
@@ -259,6 +261,14 @@ async function saveInlineDiary(row, opts = {}) {
     inlineDiaryOrigCoords = new Map();
     renderDiary();
     showToast('保存しました', 'success', null, 2000);
+    if (pendingOsmForSave.length > 0 && typeof flushPendingOsmQueueItems === 'function') {
+      flushPendingOsmQueueItems({
+        items: pendingOsmForSave,
+        diaryId: String((res.entry && res.entry.id) || prevEntry.id || ''),
+        diaryDate: String((res.entry && res.entry.date) || prevEntry.date || ''),
+        savedLocations: resolvedLocs,
+      });
+    }
     return true;
   } catch (err) {
     const errMsg = (err && err.message) ? err.message : String(err);
@@ -332,11 +342,14 @@ function renderDiaryLocationBadgeHtml(loc, opts = {}) {
     ? `https://www.google.com/maps/search/?api=1&query=${loc.lat},${loc.lng}`
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc.name)}`;
   const cls = `loc-badge${compact ? ' compact' : ''}${hasCoord ? '' : ' loc-no-coord'}`;
-  const title = hasCoord ? `${loc.lat},${loc.lng}` : '座標なし（名称検索・OSM未登録候補）';
+  const title = hasCoord ? `${loc.lat},${loc.lng}` : '座標なし（タップでGoogleマップ検索／OSM登録）';
   const label = hasCoord
     ? (compact ? `📍${esc(loc.name)}` : `📍 ${esc(loc.name)}`)
     : (compact ? `🏷️${esc(loc.name)}?` : `🏷️ ${esc(loc.name)}（座標なし）`);
-  return `<a class="${cls}" target="_blank" rel="noopener" title="${esc(title)}" href="${href}">${label}</a>`;
+  const onClickAttr = hasCoord
+    ? ''
+    : ` data-spot-name="${esc(loc.name)}" data-diary-id="${esc(opts.diaryId || '')}" data-diary-date="${esc(opts.diaryDate || '')}" data-diary-row="${Number(opts.diaryRow || 0)}" onclick="return onCoordlessBadgeTap(event, this.dataset.spotName, this.dataset.diaryId, this.dataset.diaryDate, Number(this.dataset.diaryRow || 0))"`;
+  return `<a class="${cls}" target="_blank" rel="noopener" title="${esc(title)}" href="${href}"${onClickAttr}>${label}</a>`;
 }
 
 function renderDiaryDetailView(d) {
@@ -355,7 +368,7 @@ function renderDiaryDetailView(d) {
     mapLinkHtml = `<a class="loc-badge" style="background:#ecfdf5;color:#047857;border-color:#a7f3d0;" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/${dirPath}">🗺️ Googleマップで経路を開く (${coordLocs.length}地点)</a>`;
   }
   const locHtml = locs.length > 0
-    ? `<div class="meta-row">${locs.map(l => renderDiaryLocationBadgeHtml(l, { compact: false })).join('')}${mapLinkHtml}</div>`
+    ? `<div class="meta-row">${locs.map(l => renderDiaryLocationBadgeHtml(l, { compact: false, diaryId: d.id, diaryDate: d.date, diaryRow: d.row })).join('')}${mapLinkHtml}</div>`
     : '';
   const mediaHtml = ids.length > 0
     ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openImagePreview('${esc(fid)}','${esc(urls[i] || '')}')">`).join('')}</div>`
@@ -597,7 +610,7 @@ function buildDiaryCardHtml(d) {
   const ids = d.imageIds || [];
   const urls = d.imageUrls || [];
   const locs = normalizeDiaryLocations(d);
-  const locBadgesHtml = locs.slice(0, 3).map(l => renderDiaryLocationBadgeHtml(l, { compact: true })).join('') + (locs.length > 3 ? `<span class="compact-more-badge">+${locs.length - 3}</span>` : '');
+  const locBadgesHtml = locs.slice(0, 3).map(l => renderDiaryLocationBadgeHtml(l, { compact: true, diaryId: d.id, diaryDate: d.date, diaryRow: d.row })).join('') + (locs.length > 3 ? `<span class="compact-more-badge">+${locs.length - 3}</span>` : '');
 
   const photoCount = Math.max(ids.length, urls.length, Number(d.imageCount || 0));
   const photoBadgeHtml = photoCount > 0 ? `<span class="compact-photo-badge">📷${photoCount}</span>` : '';
@@ -916,6 +929,7 @@ async function submitDiary() {
   const draftDate = dateVal;
   const draftEntryId = isEdit ? targetDiary.id : 'new';
   const prevAutoDraftKey = activeDiaryAutoDraftKey;
+  const pendingOsmForSave = typeof takePendingOsmQueueItems === 'function' ? takePendingOsmQueueItems() : [];
   // サーバー保存成功まで自動下書きも確実に保持（失敗時はそのまま残る）
   saveDiaryAutoDraftNow({ force: true });
   // 成功が確認できるまで端末内（localStorage）に下書きを永続保持
@@ -985,6 +999,14 @@ async function submitDiary() {
         if (document.getElementById('view-nutrition').style.display !== 'none') renderNutritionView();
       }
       showToast('保存しました', 'success', null, 2000);
+      if (pendingOsmForSave.length > 0 && typeof flushPendingOsmQueueItems === 'function') {
+        flushPendingOsmQueueItems({
+          items: pendingOsmForSave,
+          diaryId: String((res.entry && res.entry.id) || (isEdit ? targetDiary.id : '') || ''),
+          diaryDate: dateVal,
+          savedLocations: locsCopy,
+        });
+      }
     } catch (err) {
       const errMsg = (err && err.message) ? err.message : String(err);
       diaryData = snapshot;

@@ -341,6 +341,9 @@ function closeModals(force = false) {
   }
   watchEditSnapshot = null;
   diaryEditSnapshot = null;
+  if (!force && typeof clearPendingOsmQueueItems === 'function') {
+    clearPendingOsmQueueItems();
+  }
   document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
   if (typeof updateAllFixedActionBarPositions === 'function') {
     updateAllFixedActionBarPositions();

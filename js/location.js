@@ -71,9 +71,13 @@ function buildInlineLocChipsHtml(rowNum) {
   const len = inlineDiaryLocations.length;
   return inlineDiaryLocations.map((l, idx) => {
     const coordTag = (l.lat !== null && l.lng !== null) ? ' title="座標あり"' : '';
+    const hasCoord = l.lat !== null && l.lng !== null;
+    const osmBtn = hasCoord
+      ? ''
+      : `<button type="button" onclick="openOsmRegisterFromEditChip('inline', ${idx}, ${r})" title="この地点をOSMに登録・座標を設定">🌍</button>`;
     const leftBtn = (len > 1 && idx > 0) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, -1)" title="前へ">◀</button>` : '';
     const rightBtn = (len > 1 && idx < len - 1) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, 1)" title="後ろへ">▶</button>` : '';
-    return `<span class="loc-chip"${coordTag}>📍 ${esc(l.name)}${leftBtn}${rightBtn}<button type="button" onclick="removeInlineDiaryLocation(${r}, ${idx})" title="削除">×</button></span>`;
+    return `<span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}"${coordTag}>${hasCoord ? '📍' : '🏷️'} ${esc(l.name)}${osmBtn}${leftBtn}${rightBtn}<button type="button" onclick="removeInlineDiaryLocation(${r}, ${idx})" title="削除">×</button></span>`;
   }).join('');
 }
 
@@ -189,14 +193,15 @@ function renderInlineLocationCandidates(rowNum, cands, opts = {}) {
   const box = document.getElementById(`inline-loc-suggest-diary-${r}`);
   if (!box) return 0;
   const filtered = filterLocationCandidatesAgainstExisting(cands, inlineDiaryLocations).slice(0, 15);
-  if (filtered.length === 0) {
+  const fallbackQuery = String(opts.osmFallbackQuery || '').trim();
+  if (filtered.length === 0 && !fallbackQuery) {
     closeInlineLocSuggestions(r);
     return 0;
   }
-  box.innerHTML = filtered.map(c => {
+  const itemsHtml = filtered.map(c => {
     const latAttr = (c.lat !== null && c.lat !== undefined) ? String(c.lat) : '';
     const lngAttr = (c.lng !== null && c.lng !== undefined) ? String(c.lng) : '';
-    const icon = c.name === '自宅' ? '🏠 ' : (c.name === '会社' ? '🏢 ' : '📍 ');
+    const icon = c.name === '自宅' ? '🏠 ' : (c.name === '会社' ? '🏢 ' : (hasValidCoords(c) ? '📍 ' : '🏷️ '));
     const updateBadge = c.isCoordUpdate ? '<span class="loc-update-badge">座標を更新</span>' : '';
     const distText = formatDistanceBadge(c.dist);
     const distHtml = distText ? `<div class="loc-item-dist">${esc(distText)}</div>` : '';
@@ -210,6 +215,15 @@ function renderInlineLocationCandidates(rowNum, cands, opts = {}) {
       ${distHtml}
     </button>`;
   }).join('');
+  const fallbackHtml = fallbackQuery
+    ? `<button type="button" class="loc-item osm-fallback-btn" data-osm-query="${esc(fallbackQuery)}" onmousedown="event.preventDefault()" onclick="openOsmRegisterFromSearch('inline', ${r}, this.dataset.osmQuery)">
+        <div>
+          <div class="loc-item-main">🌍 新規地点としてOSMに登録する（「${esc(fallbackQuery)}」）</div>
+          <div class="loc-item-sub">外部地図に座標付き候補がないため、ピンを指定して登録します</div>
+        </div>
+      </button>`
+    : '';
+  box.innerHTML = itemsHtml + fallbackHtml;
   if (box.dataset) box.dataset.pinned = opts.pin ? '1' : '';
   box.classList.add('open');
   box.style.display = 'block';
@@ -504,29 +518,30 @@ async function searchInlineLocationByKeyword(rowNum) {
   if (statusEl) statusEl.textContent = `🔍 「${q}」を検索中...`;
   try {
     const { items: merged, sourceName, relaxedQuery } = await searchLocationCandidatesByKeyword(q, { referenceLocations: inlineDiaryLocations });
+    const hasExternalCoordHit = merged.some(c => hasValidCoords(c) && !String(c.sub || '').includes('履歴'));
+    const osmFallbackQuery = hasExternalCoordHit ? '' : q;
     if (merged.length === 0) {
-      if (statusEl) statusEl.textContent = '該当する場所が見つかりませんでした（＋で自由入力追加できます）';
-      renderInlineLocationCandidates(r, []);
+      if (statusEl) statusEl.textContent = '該当する場所が見つかりませんでした（OSM新規登録または＋で自由入力できます）';
+      renderInlineLocationCandidates(r, [], { pin: true, osmFallbackQuery });
     } else {
-      const shown = renderInlineLocationCandidates(r, merged, { pin: true });
+      const shown = renderInlineLocationCandidates(r, merged, { pin: true, osmFallbackQuery });
       const relaxNote = relaxedQuery ? `店名を短くして「${relaxedQuery}」で再検索・` : '';
       if (statusEl) {
         statusEl.textContent = shown > 0
           ? `候補 ${shown}件（${relaxNote}履歴＋${sourceName}・タップで追加）`
-          : `「${q}」の候補 ${merged.length}件はすべて追加済みです`;
+          : (osmFallbackQuery ? `座標付き候補がないため下部の「🌍 新規地点としてOSMに登録する」から登録できます` : `「${q}」の候補 ${merged.length}件はすべて追加済みです`);
       }
     }
   } catch {
     const histMatches = getDiaryLocationHistory(q);
+    const hasCoordHist = histMatches.some(c => hasValidCoords(c));
+    renderInlineLocationCandidates(r, histMatches, { pin: true, osmFallbackQuery: hasCoordHist ? '' : q });
     if (histMatches.length > 0) {
-      const shown = renderInlineLocationCandidates(r, histMatches, { pin: true });
       if (statusEl) {
-        statusEl.textContent = shown > 0
-          ? `過去履歴から ${shown}件を表示中`
-          : `過去履歴の候補 ${histMatches.length}件はすべて追加済みです`;
+        statusEl.textContent = `過去履歴から ${histMatches.length}件を表示中`;
       }
     } else {
-      if (statusEl) statusEl.textContent = '⚠️ 場所検索に失敗しました（通信状況をご確認ください・入力内容は保持されています）';
+      if (statusEl) statusEl.textContent = '⚠️ 場所検索に失敗しました（下部のボタンからOSM新規登録も可能です）';
     }
   } finally {
     if (btn) btn.disabled = false;
@@ -566,10 +581,10 @@ function renderLocationChips() {
     const hasCoord = loc.lat !== null && loc.lng !== null;
     const coordTag = hasCoord
       ? `<span style="font-size:10px;opacity:0.75;">(${loc.lat.toFixed(4)},${loc.lng.toFixed(4)})</span>`
-      : `<button type="button" onclick="searchCoordsForChip(${idx})" title="この場所の座標を検索して設定">🔍</button>`;
+      : `<button type="button" onclick="openOsmRegisterFromEditChip('modal', ${idx})" title="この地点をOSMに登録・座標を設定">🌍</button><button type="button" onclick="searchCoordsForChip(${idx})" title="この場所の座標を検索して設定">🔍</button>`;
     return `
-    <span class="loc-chip">
-      <span>📍 ${esc(loc.name)}</span>
+    <span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}">
+      <span>${hasCoord ? '📍' : '🏷️'} ${esc(loc.name)}</span>
       ${coordTag}
       ${idx > 0 ? `<button type="button" onclick="moveDiaryLocation(${idx}, -1)" title="前へ">↑</button>` : ''}
       ${idx < diaryLocations.length - 1 ? `<button type="button" onclick="moveDiaryLocation(${idx}, 1)" title="後ろへ">↓</button>` : ''}
@@ -690,13 +705,14 @@ function renderLocationSuggestions(items, opts = {}) {
   lastLocationCandidates = filtered;
   const box = document.getElementById('loc-suggestions');
   if (!box) return 0;
-  if (filtered.length === 0) {
+  const fallbackQuery = String(opts.osmFallbackQuery || '').trim();
+  if (filtered.length === 0 && !fallbackQuery) {
     box.classList.remove('open');
     box.style.display = 'none';
     box.innerHTML = '';
     return 0;
   }
-  box.innerHTML = filtered.map((it, idx) => {
+  const itemsHtml = filtered.map((it, idx) => {
     const updateBadge = it.isCoordUpdate ? '<span class="loc-update-badge">座標を更新</span>' : '';
     const subText = formatLocationCandidateSub(it);
     const distText = formatDistanceBadge(it.dist);
@@ -709,6 +725,15 @@ function renderLocationSuggestions(items, opts = {}) {
       ${distText ? `<div class="loc-item-dist">${esc(distText)}</div>` : ''}
     </button>`;
   }).join('');
+  const fallbackHtml = fallbackQuery
+    ? `<button type="button" class="loc-item osm-fallback-btn" data-osm-query="${esc(fallbackQuery)}" onclick="openOsmRegisterFromSearch('modal', null, this.dataset.osmQuery)">
+        <div>
+          <div class="loc-item-main">🌍 新規地点としてOSMに登録する（「${esc(fallbackQuery)}」）</div>
+          <div class="loc-item-sub">外部地図に座標付き候補がないため、ピンを指定して登録します</div>
+        </div>
+      </button>`
+    : '';
+  box.innerHTML = itemsHtml + fallbackHtml;
   box.classList.add('open');
   box.style.display = 'block';
   if (opts.scroll && typeof box.scrollIntoView === 'function') {
@@ -940,25 +965,26 @@ async function searchLocationByKeyword() {
   statusEl.textContent = `🔍 「${q}」を検索中...`;
   try {
     const { items: merged, sourceName, relaxedQuery } = await searchLocationCandidatesByKeyword(q, { referenceLocations: diaryLocations });
+    const hasExternalCoordHit = merged.some(c => hasValidCoords(c) && !String(c.sub || '').includes('履歴'));
+    const osmFallbackQuery = hasExternalCoordHit ? '' : q;
     if (merged.length === 0) {
-      statusEl.textContent = '該当する場所が見つかりませんでした（そのまま自由入力で保存できます）';
-      renderLocationSuggestions([]);
+      statusEl.textContent = '該当する場所が見つかりませんでした（OSM新規登録またはそのまま自由入力できます）';
+      renderLocationSuggestions([], { scroll: true, osmFallbackQuery });
     } else {
-      const shown = renderLocationSuggestions(merged, { scroll: true });
+      const shown = renderLocationSuggestions(merged, { scroll: true, osmFallbackQuery });
       const relaxNote = relaxedQuery ? `店名を短くして「${relaxedQuery}」で再検索・` : '';
       statusEl.textContent = shown > 0
         ? `候補 ${shown}件（${relaxNote}履歴＋${sourceName}・タップで選択）`
-        : `「${q}」の候補 ${merged.length}件はすべて同じ座標で追加済みです`;
+        : (osmFallbackQuery ? '座標付き候補がないため下部の「🌍 新規地点としてOSMに登録する」から登録できます' : `「${q}」の候補 ${merged.length}件はすべて同じ座標で追加済みです`);
     }
   } catch {
     const histMatches = getDiaryLocationHistory(q);
+    const hasCoordHist = histMatches.some(c => hasValidCoords(c));
+    renderLocationSuggestions(histMatches, { scroll: true, osmFallbackQuery: hasCoordHist ? '' : q });
     if (histMatches.length > 0) {
-      const shown = renderLocationSuggestions(histMatches, { scroll: true });
-      statusEl.textContent = shown > 0
-        ? `過去履歴から ${shown}件を表示中`
-        : `過去履歴の候補 ${histMatches.length}件はすべて同じ座標で追加済みです`;
+      statusEl.textContent = `過去履歴から ${histMatches.length}件を表示中`;
     } else {
-      statusEl.textContent = '⚠️ 場所検索に失敗しました（ネットワーク状況をご確認ください）';
+      statusEl.textContent = '⚠️ 場所検索に失敗しました（下部のボタンからOSM新規登録も可能です）';
     }
   } finally {
     btn.disabled = false;
@@ -966,7 +992,7 @@ async function searchLocationByKeyword() {
 }
 
 // ============================================================
-// 3-66: 未ヒット場所の OpenStreetMap (OSM) 登録フロー＆ピン微調整
+// 3-66 / 3-67: OpenStreetMap (OSM) 登録フロー・地図検索・重複ガード・一括補完
 // ============================================================
 const OSM_CATEGORY_TAGS = {
   'レストラン': { amenity: 'restaurant' },
@@ -981,6 +1007,11 @@ let osmRegisterContext = null;
 let osmRegisterMap = null;
 let osmRegisterMarker = null;
 let osmRegisterCoords = { lat: OSM_FALLBACK_COORDS.lat, lng: OSM_FALLBACK_COORDS.lng };
+let osmQueueKnownMap = new Map();
+let osmQueueCacheLoaded = false;
+let pendingOsmQueueItems = [];
+let coordlessMenuContext = null;
+let bulkBackfillContext = null;
 
 function buildOsmTagsForCategory(name, category, note) {
   const cleanName = String(name || '').trim();
@@ -998,8 +1029,152 @@ function promptOsmRegistrationIfUnmatched({ name, mode, rowNum }) {
   if (typeof confirm !== 'function') return false;
   const ok = confirm(`「${cleanName}」は座標が見つかりませんでした。\nOpenStreetMap（OSM）にも登録しますか？\n（OK：現在地GPSからピン位置を調整して登録 / キャンセル：名称のみで日記に追加）`);
   if (!ok) return false;
-  openOsmRegisterModal({ name: cleanName, mode, rowNum });
+  openOsmRegisterModal({ name: cleanName, mode, rowNum, source: 'new_spot' });
   return true;
+}
+
+function openOsmRegisterFromEditChip(mode, idx, rowNum) {
+  const list = mode === 'inline' ? inlineDiaryLocations : diaryLocations;
+  const loc = list[Number(idx)];
+  if (!loc) return;
+  openOsmRegisterModal({
+    name: loc.name,
+    mode: mode === 'inline' ? 'inline' : 'modal',
+    rowNum: mode === 'inline' ? Number(rowNum) : null,
+    source: 'badge',
+  });
+}
+
+function openOsmRegisterFromSearch(mode, rowNum, query) {
+  const clean = String(query || '').trim();
+  if (!clean) return;
+  if (mode === 'inline' && rowNum !== null && rowNum !== undefined) {
+    closeInlineLocSuggestions(Number(rowNum));
+  } else {
+    const box = document.getElementById('loc-suggestions');
+    if (box) {
+      box.classList.remove('open');
+      box.style.display = 'none';
+    }
+  }
+  openOsmRegisterModal({
+    name: clean,
+    mode: mode === 'inline' ? 'inline' : 'modal',
+    rowNum: mode === 'inline' ? Number(rowNum) : null,
+    source: 'search_fallback',
+  });
+}
+
+function onCoordlessBadgeTap(event, spotName, diaryId, diaryDate, diaryRow) {
+  if (event) {
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+    if (typeof event.stopPropagation === 'function') event.stopPropagation();
+  }
+  const cleanName = String(spotName || '').trim();
+  if (!cleanName) return false;
+  coordlessMenuContext = {
+    spotName: cleanName,
+    diaryId: String(diaryId || ''),
+    diaryDate: String(diaryDate || ''),
+    diaryRow: Number(diaryRow || 0),
+  };
+  const titleEl = document.getElementById('coordless-menu-title');
+  const subEl = document.getElementById('coordless-menu-sub');
+  if (titleEl) titleEl.textContent = `🏷️ ${cleanName}`;
+  if (subEl) subEl.textContent = 'この地点は座標が未設定です。操作を選択してください。';
+  const modal = document.getElementById('modal-coordless-menu');
+  if (modal) modal.classList.add('open');
+  return false;
+}
+
+function closeCoordlessMenuModal() {
+  const modal = document.getElementById('modal-coordless-menu');
+  if (modal) modal.classList.remove('open');
+  coordlessMenuContext = null;
+}
+
+function openCoordlessGoogleMapsSearch() {
+  const ctx = coordlessMenuContext;
+  closeCoordlessMenuModal();
+  if (!ctx || !ctx.spotName) return;
+  const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ctx.spotName)}`;
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(url, '_blank', 'noopener');
+  }
+}
+
+function openOsmRegisterFromCoordlessMenu() {
+  const ctx = coordlessMenuContext;
+  closeCoordlessMenuModal();
+  if (!ctx || !ctx.spotName) return;
+  openOsmRegisterModal({
+    name: ctx.spotName,
+    mode: 'view',
+    rowNum: ctx.diaryRow,
+    diaryId: ctx.diaryId,
+    diaryDate: ctx.diaryDate,
+    source: 'badge',
+  });
+}
+
+function queuePendingOsmItem(item) {
+  if (!item || !item.name) return;
+  const idx = pendingOsmQueueItems.findIndex(x => x.name === item.name);
+  if (idx >= 0) pendingOsmQueueItems[idx] = item;
+  else pendingOsmQueueItems.push(item);
+}
+
+function takePendingOsmQueueItems() {
+  const copy = pendingOsmQueueItems.slice();
+  pendingOsmQueueItems = [];
+  return copy;
+}
+
+function clearPendingOsmQueueItems() {
+  pendingOsmQueueItems = [];
+}
+
+function getPendingOsmQueueItems() {
+  return pendingOsmQueueItems.slice();
+}
+
+async function refreshOsmQueueCache(force = false) {
+  if (osmQueueCacheLoaded && !force) return osmQueueKnownMap;
+  try {
+    const res = await apiGet({ api: 'osmQueue' });
+    if (res && res.ok && Array.isArray(res.items)) {
+      osmQueueKnownMap = new Map();
+      res.items.forEach(it => {
+        if (it && it.name) osmQueueKnownMap.set(String(it.name).trim(), it);
+      });
+      osmQueueCacheLoaded = true;
+    }
+  } catch (_) { /* ignore */ }
+  return osmQueueKnownMap;
+}
+
+function applyOsmDuplicateBannerState(existing) {
+  const banner = document.getElementById('osm-reg-dup-banner');
+  const submitBtn = document.getElementById('btn-osm-reg-submit');
+  if (!existing) {
+    if (banner) { banner.style.display = 'none'; banner.textContent = ''; }
+    if (submitBtn) submitBtn.textContent = '確定してOSM登録キューへ追加';
+    if (osmRegisterContext) osmRegisterContext.alreadyQueued = false;
+    return;
+  }
+  const statusLabel = existing.status === 'done'
+    ? `OSM登録済み${existing.osmNodeId ? ` (Node: ${existing.osmNodeId})` : ''}`
+    : (existing.status === 'skipped_duplicate' ? 'OSM既存確認済み' : 'OSM登録キュー投入済み');
+  if (banner) {
+    banner.textContent = `ℹ️ この地点はすでに${statusLabel}です。二重積載は行わず、確定座標を再利用して日記へ反映します。`;
+    banner.style.display = 'block';
+  }
+  if (submitBtn) submitBtn.textContent = '既存座標を日記へ反映する（二重積載なし）';
+  if (osmRegisterContext) osmRegisterContext.alreadyQueued = true;
+  if (hasValidCoords(existing)) {
+    updateOsmRegisterCoordDisplay(existing.lat, existing.lng, '登録済み座標を再利用:');
+    initOsmRegisterMap(existing.lat, existing.lng, 17);
+  }
 }
 
 function updateOsmRegisterCoordDisplay(lat, lng, statusPrefix = '') {
@@ -1011,13 +1186,13 @@ function updateOsmRegisterCoordDisplay(lat, lng, statusPrefix = '') {
   }
 }
 
-function initOsmRegisterMap(lat, lng) {
+function initOsmRegisterMap(lat, lng, zoom = 17) {
   const mapEl = document.getElementById('osm-reg-map');
   const Leaflet = typeof window !== 'undefined' ? window.L : null;
   if (!mapEl || !Leaflet || typeof Leaflet.map !== 'function') return;
 
   if (!osmRegisterMap) {
-    osmRegisterMap = Leaflet.map(mapEl, { zoomControl: true }).setView([lat, lng], 17);
+    osmRegisterMap = Leaflet.map(mapEl, { zoomControl: true }).setView([lat, lng], zoom);
     Leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors',
@@ -1039,7 +1214,7 @@ function initOsmRegisterMap(lat, lng) {
       updateOsmRegisterCoordDisplay(ev.latlng.lat, ev.latlng.lng, 'ピン調整済:');
     });
   } else {
-    osmRegisterMap.setView([lat, lng], 17);
+    osmRegisterMap.setView([lat, lng], zoom);
     if (osmRegisterMarker) osmRegisterMarker.setLatLng([lat, lng]);
   }
   setTimeout(() => {
@@ -1047,6 +1222,30 @@ function initOsmRegisterMap(lat, lng) {
       osmRegisterMap.invalidateSize();
     }
   }, 60);
+}
+
+async function searchOsmRegisterMapCenter() {
+  const input = document.getElementById('osm-reg-map-search');
+  const btn = document.getElementById('btn-osm-reg-search');
+  const label = document.getElementById('osm-reg-coord-label');
+  const q = String((input && input.value) || '').trim();
+  if (!q) return;
+  if (btn) btn.disabled = true;
+  if (label) label.textContent = `🔍 「${q}」へ地図を移動中...`;
+  try {
+    const { items } = await searchLocationCandidatesByKeyword(q, { referenceLocations: [] });
+    const hit = (items || []).find(c => hasValidCoords(c));
+    if (!hit) {
+      if (label) label.textContent = `「${q}」の座標が見つかりませんでした（駅名・区市町村名などでお試しください）`;
+      return;
+    }
+    updateOsmRegisterCoordDisplay(hit.lat, hit.lng, `検索移動（${hit.name}）:`);
+    initOsmRegisterMap(hit.lat, hit.lng, 17);
+  } catch (_) {
+    if (label) label.textContent = '⚠️ 地図検索に失敗しました（ピンを手動で移動してください）';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function refreshOsmRegisterGps() {
@@ -1059,7 +1258,7 @@ function refreshOsmRegisterGps() {
 
   if (typeof navigator === 'undefined' || !navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
     updateOsmRegisterCoordDisplay(fallback.lat, fallback.lng, 'GPS非対応のため初期位置を表示（ピンを移動してください）:');
-    initOsmRegisterMap(fallback.lat, fallback.lng);
+    initOsmRegisterMap(fallback.lat, fallback.lng, 15);
     if (btn) btn.disabled = false;
     return;
   }
@@ -1069,35 +1268,258 @@ function refreshOsmRegisterGps() {
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
       updateOsmRegisterCoordDisplay(lat, lng, '現在地GPS取得済:');
-      initOsmRegisterMap(lat, lng);
+      initOsmRegisterMap(lat, lng, 17);
       if (btn) btn.disabled = false;
     },
     () => {
-      updateOsmRegisterCoordDisplay(fallback.lat, fallback.lng, 'GPS取得失敗（ピンを手動で移動してください）:');
-      initOsmRegisterMap(fallback.lat, fallback.lng);
+      updateOsmRegisterCoordDisplay(fallback.lat, fallback.lng, 'GPS取得失敗（検索または手動でピンを移動してください）:');
+      initOsmRegisterMap(fallback.lat, fallback.lng, 15);
       if (btn) btn.disabled = false;
     },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
   );
 }
 
-function openOsmRegisterModal({ name, mode, rowNum }) {
-  osmRegisterContext = { originalName: name, mode: mode || 'modal', rowNum: rowNum !== undefined ? rowNum : null };
+function openOsmRegisterModal({ name, mode, rowNum, source, diaryId, diaryDate }) {
+  const cleanName = String(name || '').trim();
+  const launchSource = source || 'new_spot';
+  osmRegisterContext = {
+    originalName: cleanName,
+    mode: mode || 'modal',
+    rowNum: rowNum !== undefined ? rowNum : null,
+    diaryId: diaryId ? String(diaryId) : '',
+    diaryDate: diaryDate ? String(diaryDate) : '',
+    source: launchSource,
+    alreadyQueued: false,
+  };
   const nameEl = document.getElementById('osm-reg-name');
   const catEl = document.getElementById('osm-reg-category');
   const noteEl = document.getElementById('osm-reg-note');
-  if (nameEl) nameEl.value = name || '';
+  const searchEl = document.getElementById('osm-reg-map-search');
+  if (nameEl) nameEl.value = cleanName;
   if (catEl) catEl.value = 'レストラン';
   if (noteEl) noteEl.value = '';
+  if (searchEl) searchEl.value = '';
+
   const modal = document.getElementById('modal-osm-register');
   if (modal) modal.classList.add('open');
-  refreshOsmRegisterGps();
+
+  // 1) 重複ガード：既にキュー投入済み／登録済みの同名スポットかを確認（キャッシュ＋非同期最新化）
+  const cachedExisting = osmQueueKnownMap.get(cleanName) || null;
+  applyOsmDuplicateBannerState(cachedExisting);
+
+  // 2) 初期地図中心：新規「＋」来店時は現在地GPS、過去日記バッジ／検索経由時はGPSに固定せず広域／同日記近傍から検索誘導
+  if (!cachedExisting || !hasValidCoords(cachedExisting)) {
+    if (launchSource === 'new_spot') {
+      refreshOsmRegisterGps();
+    } else {
+      let refCoord = null;
+      if (mode === 'view' && (diaryId || rowNum)) {
+        const entry = diaryData.find(d => (diaryId && String(d.id) === String(diaryId)) || (rowNum && Number(d.row) === Number(rowNum)));
+        if (entry) {
+          refCoord = normalizeDiaryLocations(entry).find(l => hasValidCoords(l)) || null;
+        }
+      } else {
+        const activeLocs = mode === 'inline' ? inlineDiaryLocations : diaryLocations;
+        refCoord = activeLocs.find(l => hasValidCoords(l)) || null;
+      }
+      if (refCoord) {
+        updateOsmRegisterCoordDisplay(refCoord.lat, refCoord.lng, '同日記の他地点付近を表示（駅名・住所検索またはピン移動してください）:');
+        initOsmRegisterMap(refCoord.lat, refCoord.lng, 15);
+      } else {
+        updateOsmRegisterCoordDisplay(OSM_FALLBACK_COORDS.lat, OSM_FALLBACK_COORDS.lng, '上の検索欄から駅名・住所で地図を移動するか「📍 現在地」を押してください:');
+        initOsmRegisterMap(OSM_FALLBACK_COORDS.lat, OSM_FALLBACK_COORDS.lng, 12);
+      }
+    }
+  }
+
+  refreshOsmQueueCache().then((map) => {
+    if (!osmRegisterContext || osmRegisterContext.originalName !== cleanName) return;
+    const latestExisting = map.get(cleanName) || null;
+    if (latestExisting) applyOsmDuplicateBannerState(latestExisting);
+  }).catch(() => {});
 }
 
 function closeOsmRegisterModal() {
   const modal = document.getElementById('modal-osm-register');
   if (modal) modal.classList.remove('open');
   osmRegisterContext = null;
+}
+
+function applyCoordsToLocalDiaryEntries(spotName, lat, lng, targetDiaryIds) {
+  const idSet = Array.isArray(targetDiaryIds) ? new Set(targetDiaryIds.map(x => String(x))) : null;
+  let updated = 0;
+  diaryData.forEach(d => {
+    if (idSet && !idSet.has(String(d.id))) return;
+    const locs = normalizeDiaryLocations(d);
+    let changed = false;
+    locs.forEach(l => {
+      if (l.name === spotName && !hasValidCoords(l)) {
+        l.lat = Number(lat);
+        l.lng = Number(lng);
+        changed = true;
+      }
+    });
+    if (changed) {
+      d.locations = locs;
+      updated++;
+    }
+  });
+  if (updated > 0) {
+    if (typeof renderDiary === 'function') renderDiary();
+    if (typeof activeDetailView !== 'undefined' && activeDetailView && activeDetailView.type === 'diary') {
+      const cur = diaryData.find(x => String(x.id) === String(activeDetailView.id) || Number(x.row) === Number(activeDetailView.row));
+      if (cur && typeof renderDiaryDetailView === 'function') renderDiaryDetailView(cur);
+    }
+  }
+  return updated;
+}
+
+async function openBulkCoordBackfillDialogIfAny({ spotName, lat, lng, excludeDiaryId }) {
+  const cleanName = String(spotName || '').trim();
+  if (!cleanName || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return false;
+  const excludeStr = String(excludeDiaryId || '').trim();
+
+  const byId = new Map();
+  // 1) ローカル保持中の日記から完全一致・座標なしを収集
+  diaryData.forEach(d => {
+    if (excludeStr && String(d.id) === excludeStr) return;
+    const locs = normalizeDiaryLocations(d);
+    if (locs.some(l => l.name === cleanName && !hasValidCoords(l))) {
+      byId.set(String(d.id), { id: String(d.id), row: Number(d.row || 0), date: String(d.date || ''), title: String(d.title || '(無題)') });
+    }
+  });
+
+  // 2) GAS 全期間からも完全一致・座標なしを取得してマージ
+  try {
+    const res = await apiGet({ api: 'coordlessDiaries', spotName: cleanName });
+    if (res && res.ok && Array.isArray(res.entries)) {
+      res.entries.forEach(e => {
+        const idStr = String(e.id || '').trim();
+        if (!idStr || (excludeStr && idStr === excludeStr)) return;
+        if (!byId.has(idStr)) {
+          byId.set(idStr, { id: idStr, row: Number(e.row || 0), date: String(e.date || ''), title: String(e.title || '(無題)') });
+        }
+      });
+    }
+  } catch (_) { /* fallback to local list */ }
+
+  const candidates = Array.from(byId.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (candidates.length === 0) return false;
+
+  bulkBackfillContext = { spotName: cleanName, lat: Number(lat), lng: Number(lng), candidates };
+  const summaryEl = document.getElementById('osm-backfill-summary');
+  const listEl = document.getElementById('osm-backfill-list');
+  if (summaryEl) {
+    summaryEl.textContent = `「${cleanName}」（完全一致）が座標なしのまま残っている過去日記が ${candidates.length}件あります。補完対象を選んでください（チェックを外すと個別除外できます）。`;
+  }
+  if (listEl) {
+    listEl.innerHTML = candidates.map((c, idx) => `
+      <label class="osm-backfill-item">
+        <input type="checkbox" class="osm-backfill-cb" data-diary-id="${esc(c.id)}" id="osm-bf-cb-${idx}" checked>
+        <span><strong>${esc(c.date)}</strong> — ${esc(c.title || '(無題)')}</span>
+      </label>
+    `).join('');
+  }
+  const modal = document.getElementById('modal-osm-backfill');
+  if (modal) modal.classList.add('open');
+  return true;
+}
+
+function closeBulkCoordBackfillModal() {
+  const modal = document.getElementById('modal-osm-backfill');
+  if (modal) modal.classList.remove('open');
+  bulkBackfillContext = null;
+}
+
+async function confirmBulkCoordBackfill() {
+  const ctx = bulkBackfillContext;
+  if (!ctx) return;
+  const listEl = document.getElementById('osm-backfill-list');
+  const checkboxes = listEl && typeof listEl.querySelectorAll === 'function'
+    ? Array.from(listEl.querySelectorAll('input.osm-backfill-cb'))
+    : [];
+  const selectedIds = checkboxes.length > 0
+    ? checkboxes.filter(cb => cb.checked).map(cb => cb.dataset && cb.dataset.diaryId).filter(Boolean)
+    : ctx.candidates.map(c => c.id);
+  closeBulkCoordBackfillModal();
+  if (selectedIds.length === 0) return;
+
+  try {
+    const res = await apiPost('backfillSpotCoords', {
+      spotName: ctx.spotName,
+      lat: ctx.lat,
+      lng: ctx.lng,
+      targetDiaryIds: selectedIds,
+    });
+    if (!res || !res.ok) throw new Error((res && res.error) || '一括補完に失敗しました');
+    applyCoordsToLocalDiaryEntries(ctx.spotName, ctx.lat, ctx.lng, selectedIds);
+    if (typeof showToast === 'function') {
+      showToast(`📍 「${ctx.spotName}」の座標を過去日記 ${res.updatedCount || selectedIds.length}件へ一括補完しました`, 'success', null, 3500);
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') {
+      showToast(`⚠️ 過去日記の一括補完に失敗しました: ${err.message || err}`, 'error', null, 4500);
+    }
+  }
+}
+
+async function flushPendingOsmQueueItems({ items, diaryId, diaryDate, savedLocations }) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return;
+  const savedNameSet = Array.isArray(savedLocations)
+    ? new Set(savedLocations.map(l => String((l && l.name) || '').trim()))
+    : null;
+  let lastBackfillTarget = null;
+
+  for (const item of list) {
+    if (savedNameSet && !savedNameSet.has(item.name)) continue;
+    lastBackfillTarget = item;
+    if (item.alreadyQueued) continue;
+    try {
+      const res = await apiPost('enqueueOsmNode', {
+        diaryId: diaryId || item.diaryId || '',
+        diaryDate: diaryDate || item.diaryDate || '',
+        name: item.name,
+        lat: item.lat,
+        lng: item.lng,
+        category: item.category,
+        note: item.note,
+      });
+      if (res && res.ok) {
+        osmQueueKnownMap.set(item.name, {
+          name: item.name,
+          lat: res.lat !== undefined ? res.lat : item.lat,
+          lng: res.lng !== undefined ? res.lng : item.lng,
+          status: res.status || 'pending',
+          osmNodeId: res.osmNodeId || '',
+        });
+        if (typeof showToast === 'function') {
+          showToast(
+            res.alreadyExists
+              ? `ℹ️ 「${item.name}」は既にOSMキュー済みのため二重積載をスキップしました`
+              : `🗺️ 「${item.name}」をOSM登録キューへ追加しました`,
+            res.alreadyExists ? 'info' : 'success',
+            null,
+            3200
+          );
+        }
+      }
+    } catch (err) {
+      if (typeof showToast === 'function') {
+        showToast(`⚠️ OSMキュー送信に失敗（日記の座標は保存済）: ${err.message || err}`, 'error', null, 4500);
+      }
+    }
+  }
+
+  if (lastBackfillTarget) {
+    await openBulkCoordBackfillDialogIfAny({
+      spotName: lastBackfillTarget.name,
+      lat: lastBackfillTarget.lat,
+      lng: lastBackfillTarget.lng,
+      excludeDiaryId: diaryId || lastBackfillTarget.diaryId || '',
+    });
+  }
 }
 
 async function confirmOsmRegisterModal() {
@@ -1118,11 +1540,64 @@ async function confirmOsmRegisterModal() {
     return;
   }
 
-  const ctx = osmRegisterContext || { originalName: name, mode: 'modal', rowNum: null };
+  const ctx = osmRegisterContext || { originalName: name, mode: 'modal', rowNum: null, source: 'new_spot', alreadyQueued: false };
+  const alreadyQueued = Boolean(ctx.alreadyQueued);
+  closeOsmRegisterModal();
+
+  // パターンA：閲覧画面（一覧・詳細）の座標なしバッジから直接起動した場合 → 即時日記更新＋OSMキュー積載＋過去一括補完
+  if (ctx.mode === 'view') {
+    saveLocationToHistory([{ name, lat, lng }]);
+    try {
+      if (ctx.diaryId) {
+        await apiPost('backfillSpotCoords', {
+          spotName: ctx.originalName || name,
+          lat,
+          lng,
+          targetDiaryIds: [ctx.diaryId],
+        });
+        applyCoordsToLocalDiaryEntries(ctx.originalName || name, lat, lng, [ctx.diaryId]);
+      }
+      if (!alreadyQueued) {
+        const res = await apiPost('enqueueOsmNode', {
+          diaryId: ctx.diaryId || '',
+          diaryDate: ctx.diaryDate || '',
+          name,
+          lat,
+          lng,
+          category,
+          note,
+        });
+        if (res && res.ok) {
+          osmQueueKnownMap.set(name, { name, lat, lng, status: res.status || 'pending', osmNodeId: res.osmNodeId || '' });
+        }
+      }
+      if (typeof showToast === 'function') {
+        showToast(
+          alreadyQueued
+            ? `📍 既存の確定座標を「${name}」へ反映しました`
+            : `🗺️ 「${name}」の座標を反映しOSM登録キューへ追加しました`,
+          'success',
+          null,
+          3200
+        );
+      }
+    } catch (err) {
+      if (typeof showToast === 'function') {
+        showToast(`⚠️ 座標の反映またはOSMキュー送信に失敗しました: ${err.message || err}`, 'error', null, 4500);
+      }
+    }
+    await openBulkCoordBackfillDialogIfAny({
+      spotName: ctx.originalName || name,
+      lat,
+      lng,
+      excludeDiaryId: ctx.diaryId || '',
+    });
+    return;
+  }
+
+  // パターンB：編集画面（モーダル／インライン）からの起動 → 日記チップへ即時座標反映し、OSMキュー積載は日記の「保存」確定時まで保留（キャンセル時は破棄）
   let diaryId = '';
   let diaryDate = '';
-
-  // 1) ピン確定時点で即座に日記側の場所にも座標を反映（バッジは即座に座標ありになる）
   if (ctx.mode === 'inline' && ctx.rowNum !== null) {
     const r = Number(ctx.rowNum);
     const idx = inlineDiaryLocations.findIndex(l => l.name === ctx.originalName || l.name === name);
@@ -1133,7 +1608,7 @@ async function confirmOsmRegisterModal() {
     saveLocationToHistory([nextLoc]);
     renderInlineDiaryLocChips(r);
     const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
-    if (statusEl) statusEl.textContent = `OSM登録座標を反映: ${name} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    if (statusEl) statusEl.textContent = `座標を反映しました（日記保存時にOSMキュー積載）: ${name} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
     const entry = diaryData.find(d => Number(d.row) === r);
     if (entry) {
       diaryId = String(entry.id || '');
@@ -1148,34 +1623,30 @@ async function confirmOsmRegisterModal() {
     renderLocationChips();
     if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
     const statusEl = document.getElementById('loc-status');
-    if (statusEl) statusEl.textContent = `OSM登録座標を反映: ${name} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    if (statusEl) statusEl.textContent = `座標を反映しました（日記保存時にOSMキュー積載）: ${name} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
     diaryId = editingDiary ? String(editingDiary.id || '') : '';
     diaryDate = document.getElementById('d-date')?.value || '';
   }
 
-  closeOsmRegisterModal();
-
-  // 2) GAS 側の「OSM登録キュー」へ非同期積載（失敗しても日記側の登録は妨げない）
-  try {
-    const res = await apiPost('enqueueOsmNode', {
-      diaryId,
-      diaryDate,
-      name,
-      lat,
-      lng,
-      category,
-      note,
-    });
-    if (!res || !res.ok) {
-      throw new Error((res && res.error) || 'キュー積載に失敗しました');
-    }
-    if (typeof showToast === 'function') {
-      showToast(`🗺️ 「${name}」をOSM登録キューへ追加しました`, 'success', null, 3200);
-    }
-  } catch (err) {
-    if (typeof showToast === 'function') {
-      showToast(`⚠️ OSMキュー送信に失敗（日記の座標は保持済）: ${err.message || err}`, 'error', null, 4500);
-    }
+  queuePendingOsmItem({
+    name,
+    lat,
+    lng,
+    category,
+    note,
+    diaryId,
+    diaryDate,
+    alreadyQueued,
+  });
+  if (typeof showToast === 'function') {
+    showToast(
+      alreadyQueued
+        ? `📍 登録済み座標を反映しました（日記を保存すると確定します）`
+        : `📍 座標を反映しました（日記の「保存」時にOSMキューへ積載されます）`,
+      'info',
+      null,
+      3500
+    );
   }
 }
 

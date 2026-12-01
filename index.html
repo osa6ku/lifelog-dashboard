@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.44.0</title>
+  <title>ライフログ・ダッシュボード v1.45.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.44.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.45.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -347,6 +347,7 @@
 <div class="modal-backdrop" id="modal-osm-register" style="z-index:70;" onclick="if(event.target===this) closeOsmRegisterModal()">
   <div class="modal" style="max-height:90vh;">
     <div class="modal-title"><span>🗺️ OpenStreetMap に場所を登録</span><button type="button" class="btn-sm" onclick="closeOsmRegisterModal()">✕</button></div>
+    <div id="osm-reg-dup-banner" class="osm-dup-banner" style="display:none;"></div>
     <div class="field"><label>スポット名 *</label><input id="osm-reg-name" type="text" placeholder="店舗名・施設名"></div>
     <div class="field">
       <label>カテゴリ</label>
@@ -361,15 +362,43 @@
     <div class="field"><label>補足メモ（任意・その他カテゴリ時など）</label><input id="osm-reg-note" type="text" placeholder="例: ビル2階・目印など"></div>
     <div class="field">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
-        <label style="margin:0;">ピン位置の微調整（現在地GPS初期値・ドラッグ／タップ移動可）</label>
+        <label style="margin:0;">ピン位置の調整（駅名・住所検索／ドラッグ／タップ移動可）</label>
         <button type="button" class="btn-sm" id="btn-osm-reg-gps" onclick="refreshOsmRegisterGps()">📍 現在地</button>
       </div>
+      <div class="loc-row" style="margin-bottom:6px;">
+        <input id="osm-reg-map-search" type="search" placeholder="駅名・住所・周辺施設名で地図を移動..." onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();searchOsmRegisterMapCenter();}">
+        <button type="button" class="btn-sm primary" id="btn-osm-reg-search" onclick="searchOsmRegisterMapCenter()">🔍 移動</button>
+      </div>
       <div id="osm-reg-map" class="osm-reg-map allow-x-scroll"></div>
-      <div id="osm-reg-coord-label" class="loc-status" style="margin-top:6px;">現在地GPSを取得中...</div>
+      <div id="osm-reg-coord-label" class="loc-status" style="margin-top:6px;">位置情報を準備中...</div>
     </div>
     <div style="display:flex;gap:8px;margin-top:10px;">
       <button type="button" class="btn-sm" style="min-height:44px;padding:0 14px;" onclick="closeOsmRegisterModal()">キャンセル</button>
       <button type="button" class="btn-big btn-diary" style="flex:1;" id="btn-osm-reg-submit" onclick="confirmOsmRegisterModal()">確定してOSM登録キューへ追加</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-coordless-menu" style="z-index:75;" onclick="if(event.target===this) closeCoordlessMenuModal()">
+  <div class="modal" style="max-height:60vh;">
+    <div class="modal-title"><span id="coordless-menu-title">🏷️ 座標なし地点の操作</span><button type="button" class="btn-sm" onclick="closeCoordlessMenuModal()">✕</button></div>
+    <div id="coordless-menu-sub" class="loc-status" style="margin-bottom:12px;"></div>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <button type="button" class="btn-big btn-diary" style="width:100%;" onclick="openOsmRegisterFromCoordlessMenu()">🌍 この地点をOSMに登録・座標を設定</button>
+      <button type="button" class="btn-big" style="width:100%;background:#4b5563;" onclick="openCoordlessGoogleMapsSearch()">🗺️ Googleマップで名称検索</button>
+      <button type="button" class="btn-sm" style="min-height:40px;width:100%;" onclick="closeCoordlessMenuModal()">キャンセル</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-osm-backfill" style="z-index:80;" onclick="if(event.target===this) closeBulkCoordBackfillModal()">
+  <div class="modal" style="max-height:80vh;">
+    <div class="modal-title"><span>📍 過去日記の同名スポットへ座標を一括補完</span><button type="button" class="btn-sm" onclick="closeBulkCoordBackfillModal()">✕</button></div>
+    <div id="osm-backfill-summary" class="loc-status" style="margin-bottom:10px;"></div>
+    <div id="osm-backfill-list" class="osm-backfill-list"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button type="button" class="btn-sm" style="min-height:44px;padding:0 14px;" onclick="closeBulkCoordBackfillModal()">スキップ</button>
+      <button type="button" class="btn-big btn-diary" style="flex:1;" id="btn-osm-backfill-confirm" onclick="confirmBulkCoordBackfill()">選択した日記へ一括補完する</button>
     </div>
   </div>
 </div>
