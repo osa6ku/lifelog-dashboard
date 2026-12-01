@@ -789,6 +789,9 @@ function openWatchModal() {
   renderWatchPersonChips('staff');
   watchEditSnapshot = captureWatchModalState();
   document.getElementById('modal-watch').classList.add('open');
+  if (typeof updateWatchFixedActionBarPosition === 'function') {
+    updateWatchFixedActionBarPosition();
+  }
 }
 
 function openEditWatchModal(row, id) {
@@ -835,6 +838,9 @@ function openEditWatchModal(row, id) {
   renderWatchPersonChips('staff');
   watchEditSnapshot = captureWatchModalState();
   document.getElementById('modal-watch').classList.add('open');
+  if (typeof updateWatchFixedActionBarPosition === 'function') {
+    updateWatchFixedActionBarPosition();
+  }
 }
 
 

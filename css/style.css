@@ -425,6 +425,16 @@
     .modal-diary-sheet #d-body {
       scroll-margin-bottom: calc(110px + var(--diary-kb-offset, 0px));
     }
+    .modal-watch-sheet {
+      max-height: 92vh;
+      max-height: 92dvh;
+      padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px) + var(--diary-kb-offset, 0px));
+      scroll-padding-bottom: calc(120px + var(--diary-kb-offset, 0px));
+    }
+    .modal-watch-sheet #w-memo,
+    .modal-watch-sheet #w-summary {
+      scroll-margin-bottom: calc(110px + var(--diary-kb-offset, 0px));
+    }
     .diary-fixed-action-bar {
       position: fixed;
       left: 0;

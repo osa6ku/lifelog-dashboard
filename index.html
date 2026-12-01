@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.42.0</title>
+  <title>ライフログ・ダッシュボード v1.43.0</title>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
@@ -17,7 +17,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.42.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.43.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -172,7 +172,7 @@
 </nav>
 
 <div class="modal-backdrop" id="modal-watch" onclick="if(event.target===this) closeModals()">
-  <div class="modal modal-full-edit">
+  <div class="modal modal-full-edit modal-watch-sheet">
     <div class="modal-title"><span id="watch-modal-title">🎬 鑑賞記録を追加</span><button class="btn-sm" onclick="closeModals()">✕</button></div>
     <div class="field"><label>タイトル *</label><input id="w-title" placeholder="例: ドラマ『...』"></div>
     <div class="meal-grid">
@@ -220,8 +220,13 @@
     <div class="field" id="w-notion-wrap" style="display:none;"><label>Notion元URL</label><a id="w-notion-link" class="related-url-badge" target="_blank" rel="noopener noreferrer" href="#">🔗 Notion元ページを開く</a></div>
     <div class="field"><label><input type="checkbox" id="w-wiki" checked style="width:auto;"> <span id="w-wiki-label">登録時にWikipediaからキャスト・概要を自動補完する</span></label></div>
     <button type="button" class="btn-big" id="btn-watch-wiki-preview" style="display:none;width:100%;margin-bottom:8px;background:#0284c7;" onclick="openWikiPreviewForEditingWatch()">🌐 Wikipedia補完（候補プレビュー）</button>
-    <button class="btn-big btn-watch" style="width:100%;" id="btn-save-watch" onclick="submitWatch()">保存する</button>
     <button class="btn-danger" id="btn-delete-watch" style="display:none;" onclick="deleteCurrentWatch()">🗑️ この鑑賞記録を削除</button>
+  </div>
+  <div id="watch-fixed-action-bar" class="diary-fixed-action-bar watch-fixed-action-bar">
+    <div class="diary-fixed-action-inner">
+      <button type="button" class="btn-sm diary-fixed-cancel" onclick="closeModals()">キャンセル</button>
+      <button type="button" class="btn-big btn-watch diary-fixed-save" id="btn-save-watch" onclick="submitWatch()">保存する</button>
+    </div>
   </div>
 </div>
 

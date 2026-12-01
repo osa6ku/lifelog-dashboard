@@ -172,10 +172,10 @@ function computeKeyboardOffsetPx(winInnerHeight, vv) {
   return raw > 60 ? raw : 0;
 }
 
-function updateDiaryFixedActionBarPosition() {
+function updateModalFixedActionBarPosition(modalId, barId) {
   if (typeof document === 'undefined') return 0;
-  const modal = document.getElementById('modal-diary');
-  const bar = document.getElementById('diary-fixed-action-bar');
+  const modal = document.getElementById(modalId);
+  const bar = document.getElementById(barId);
   if (!modal) return 0;
   const isOpen = modal.classList && modal.classList.contains('open');
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
@@ -190,11 +190,24 @@ function updateDiaryFixedActionBarPosition() {
   return offsetPx;
 }
 
+function updateDiaryFixedActionBarPosition() {
+  return updateModalFixedActionBarPosition('modal-diary', 'diary-fixed-action-bar');
+}
+
+function updateWatchFixedActionBarPosition() {
+  return updateModalFixedActionBarPosition('modal-watch', 'watch-fixed-action-bar');
+}
+
+function updateAllFixedActionBarPositions() {
+  updateDiaryFixedActionBarPosition();
+  updateWatchFixedActionBarPosition();
+}
+
 let diaryViewportTrackerInstalled = false;
 function installDiaryKeyboardViewportTracker() {
   if (diaryViewportTrackerInstalled || typeof window === 'undefined') return;
   diaryViewportTrackerInstalled = true;
-  const onViewportChange = () => updateDiaryFixedActionBarPosition();
+  const onViewportChange = () => updateAllFixedActionBarPositions();
   if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
     window.visualViewport.addEventListener('resize', onViewportChange);
     window.visualViewport.addEventListener('scroll', onViewportChange);
@@ -329,8 +342,8 @@ function closeModals(force = false) {
   watchEditSnapshot = null;
   diaryEditSnapshot = null;
   document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
-  if (typeof updateDiaryFixedActionBarPosition === 'function') {
-    updateDiaryFixedActionBarPosition();
+  if (typeof updateAllFixedActionBarPositions === 'function') {
+    updateAllFixedActionBarPositions();
   }
 }
 

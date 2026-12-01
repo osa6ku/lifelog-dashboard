@@ -119,3 +119,79 @@ test('3-64 VisualViewport fallback tracks keyboard offset without double-offsett
   assert.equal(cssVars['--diary-kb-offset'], '0px');
   assert.equal(barEl.classList.contains('kb-open'), false);
 });
+
+test('3-65 watch edit modal unifies save button inside fixed action bar and tracks keyboard via VisualViewport', () => {
+  const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(process.cwd(), 'css/style.css'), 'utf8');
+
+  const saveBtnMatches = html.match(/id="btn-save-watch"/g) || [];
+  assert.equal(saveBtnMatches.length, 1, 'btn-save-watch must be unified into a single button');
+  assert.ok(
+    /<div\s+id="watch-fixed-action-bar"[\s\S]*?id="btn-save-watch"[\s\S]*?<\/div>/.test(html),
+    'btn-save-watch must be inside #watch-fixed-action-bar'
+  );
+  assert.ok(/\.modal-watch-sheet\s*\{[^}]*padding-bottom:[^;]*var\(--diary-kb-offset,\s*0px\)/.test(css));
+  assert.ok(/\.modal-watch-sheet\s*\{[^}]*scroll-padding-bottom:/.test(css));
+  assert.ok(/\.modal-watch-sheet\s+#w-memo[\s\S]*?scroll-margin-bottom:/.test(css));
+
+  const watchModalClasses = new Set();
+  const watchBarClasses = new Set();
+  const watchCssVars = {};
+  const vvListeners = {};
+  const watchModalEl = {
+    classList: {
+      add(c) { watchModalClasses.add(c); },
+      remove(c) { watchModalClasses.delete(c); },
+      contains(c) { return watchModalClasses.has(c); },
+    },
+    style: {
+      setProperty(k, v) { watchCssVars[k] = v; },
+    },
+  };
+  const watchBarEl = {
+    classList: {
+      toggle(c, force) {
+        if (force) watchBarClasses.add(c);
+        else watchBarClasses.delete(c);
+      },
+      contains(c) { return watchBarClasses.has(c); },
+    },
+  };
+  const mockVisualViewport = {
+    height: 844,
+    offsetTop: 0,
+    addEventListener(type, fn) { vvListeners[type] = fn; },
+  };
+
+  const { ctx } = loadFrontendContext({
+    document: {
+      getElementById(id) {
+        if (id === 'modal-watch') return watchModalEl;
+        if (id === 'watch-fixed-action-bar') return watchBarEl;
+        return null;
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      addEventListener() {},
+      visibilityState: 'visible',
+    },
+    extraGlobals: {
+      innerHeight: 844,
+      visualViewport: mockVisualViewport,
+      addEventListener() {},
+    },
+  });
+
+  ctx.installDiaryKeyboardViewportTracker();
+  watchModalEl.classList.add('open');
+  mockVisualViewport.height = 520;
+  vvListeners.resize();
+  assert.equal(watchCssVars['--diary-kb-offset'], '324px');
+  assert.equal(watchBarEl.classList.contains('kb-open'), true);
+
+  // Keyboard closes -> returns to 0px and removes kb-open
+  mockVisualViewport.height = 844;
+  vvListeners.resize();
+  assert.equal(watchCssVars['--diary-kb-offset'], '0px');
+  assert.equal(watchBarEl.classList.contains('kb-open'), false);
+});
