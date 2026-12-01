@@ -15,6 +15,7 @@ const OSM_QUEUE_HEADERS = [
   'OSM Node ID', 'Changeset ID', '結果・エラー詳細', '処理日時',
 ];
 const OSM_DEFAULT_API_BASE = 'https://api.openstreetmap.org';
+const OSM_DEFAULT_OAUTH_BASE = 'https://www.openstreetmap.org';
 const OSM_USER_AGENT = 'LifelogDashboard/1.0 (personal diary spot mapper)';
 
 const OSM_CATEGORY_TAG_MAP_ = {
@@ -127,13 +128,16 @@ function enqueueOsmNode_(payload) {
 
 function getOsmOAuthConfig_() {
   const props = PropertiesService.getScriptProperties();
+  const apiBase = String(props.getProperty('OSM_API_BASE') || OSM_DEFAULT_API_BASE).trim().replace(/\/+$/, '');
+  const oauthBase = String(props.getProperty('OSM_OAUTH_BASE') || OSM_DEFAULT_OAUTH_BASE).trim().replace(/\/+$/, '');
   return {
     clientId: String(props.getProperty('OSM_CLIENT_ID') || '').trim(),
     clientSecret: String(props.getProperty('OSM_CLIENT_SECRET') || '').trim(),
     redirectUri: String(props.getProperty('OSM_REDIRECT_URI') || 'urn:ietf:wg:oauth:2.0:oob').trim(),
     accessToken: String(props.getProperty('OSM_ACCESS_TOKEN') || '').trim(),
     refreshToken: String(props.getProperty('OSM_REFRESH_TOKEN') || '').trim(),
-    apiBase: String(props.getProperty('OSM_API_BASE') || OSM_DEFAULT_API_BASE).trim().replace(/\/+$/, ''),
+    apiBase,
+    oauthBase,
   };
 }
 
@@ -145,7 +149,7 @@ function getOsmAuthorizeUrl() {
   if (!cfg.clientId) {
     throw new Error('ScriptProperties に OSM_CLIENT_ID を設定してください（docs/OSM_OAUTH_SETUP.md 参照）');
   }
-  const url = `${cfg.apiBase}/oauth2/authorize`
+  const url = `${cfg.oauthBase}/oauth2/authorize`
     + `?client_id=${encodeURIComponent(cfg.clientId)}`
     + `&redirect_uri=${encodeURIComponent(cfg.redirectUri)}`
     + '&response_type=code'
@@ -164,7 +168,7 @@ function exchangeOsmAuthCode(authCode) {
   if (!cfg.clientId || !cfg.clientSecret) {
     throw new Error('ScriptProperties に OSM_CLIENT_ID と OSM_CLIENT_SECRET を設定してください');
   }
-  const res = UrlFetchApp.fetch(`${cfg.apiBase}/oauth2/token`, {
+  const res = UrlFetchApp.fetch(`${cfg.oauthBase}/oauth2/token`, {
     method: 'post',
     payload: {
       grant_type: 'authorization_code',
@@ -197,7 +201,7 @@ function refreshOsmAccessToken_() {
   const cfg = getOsmOAuthConfig_();
   if (!cfg.clientId || !cfg.clientSecret || !cfg.refreshToken) return null;
   try {
-    const res = UrlFetchApp.fetch(`${cfg.apiBase}/oauth2/token`, {
+    const res = UrlFetchApp.fetch(`${cfg.oauthBase}/oauth2/token`, {
       method: 'post',
       payload: {
         grant_type: 'refresh_token',
