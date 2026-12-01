@@ -2,14 +2,14 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#1a73e8">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.41.0</title>
+  <title>ライフログ・ダッシュボード v1.42.0</title>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
@@ -17,7 +17,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.41.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.42.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -271,7 +271,7 @@
 </div>
 
 <div class="modal-backdrop" id="modal-diary" onclick="if(event.target===this) closeModals()">
-  <div class="modal modal-full-edit">
+  <div class="modal modal-full-edit modal-diary-sheet">
     <div class="modal-title"><span id="diary-modal-title">📓 日記を書く</span><button class="btn-sm" onclick="closeModals()">✕</button></div>
     <div class="meal-grid">
       <div class="field"><label>日付</label><input id="d-date" type="date"></div>
@@ -328,8 +328,13 @@
       <div id="d-existing-photos" class="edit-photo-list"></div>
       <input id="d-photos" type="file" accept="image/*" multiple>
     </div>
-    <button class="btn-big btn-diary" style="width:100%;" id="btn-save-diary" onclick="submitDiary()">日記を保存する</button>
     <button class="btn-danger" id="btn-delete-diary" style="display:none;" onclick="deleteCurrentDiary()">🗑️ この日記を削除</button>
+  </div>
+  <div id="diary-fixed-action-bar" class="diary-fixed-action-bar">
+    <div class="diary-fixed-action-inner">
+      <button type="button" class="btn-sm diary-fixed-cancel" onclick="closeModals()">キャンセル</button>
+      <button type="button" class="btn-big btn-diary diary-fixed-save" id="btn-save-diary" onclick="submitDiary()">日記を保存する</button>
+    </div>
   </div>
 </div>
 

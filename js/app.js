@@ -164,10 +164,51 @@ function installImeCompositionTracker() {
   }, true);
 }
 
+function computeKeyboardOffsetPx(winInnerHeight, vv) {
+  if (!vv || typeof vv.height !== 'number' || !winInnerHeight) return 0;
+  const offsetTop = typeof vv.offsetTop === 'number' ? vv.offsetTop : 0;
+  const raw = Math.round(winInnerHeight - (vv.height + offsetTop));
+  // アドレスバー伸縮等（60px以下）をキーボード表示と誤認しないしきい値
+  return raw > 60 ? raw : 0;
+}
+
+function updateDiaryFixedActionBarPosition() {
+  if (typeof document === 'undefined') return 0;
+  const modal = document.getElementById('modal-diary');
+  const bar = document.getElementById('diary-fixed-action-bar');
+  if (!modal) return 0;
+  const isOpen = modal.classList && modal.classList.contains('open');
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const winH = typeof window !== 'undefined' ? Number(window.innerHeight || 0) : 0;
+  const offsetPx = isOpen ? computeKeyboardOffsetPx(winH, vv) : 0;
+  if (modal.style && typeof modal.style.setProperty === 'function') {
+    modal.style.setProperty('--diary-kb-offset', `${offsetPx}px`);
+  }
+  if (bar && bar.classList) {
+    bar.classList.toggle('kb-open', offsetPx > 0);
+  }
+  return offsetPx;
+}
+
+let diaryViewportTrackerInstalled = false;
+function installDiaryKeyboardViewportTracker() {
+  if (diaryViewportTrackerInstalled || typeof window === 'undefined') return;
+  diaryViewportTrackerInstalled = true;
+  const onViewportChange = () => updateDiaryFixedActionBarPosition();
+  if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+    window.visualViewport.addEventListener('resize', onViewportChange);
+    window.visualViewport.addEventListener('scroll', onViewportChange);
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', onViewportChange);
+  }
+}
+
 window.onload = () => {
   installNavigationSwipeGuard();
   installUnsavedDiaryBeforeUnloadGuard();
   installImeCompositionTracker();
+  installDiaryKeyboardViewportTracker();
   if (typeof installDiaryAutoDraftListeners === 'function') {
     installDiaryAutoDraftListeners();
   }
@@ -288,5 +329,8 @@ function closeModals(force = false) {
   watchEditSnapshot = null;
   diaryEditSnapshot = null;
   document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
+  if (typeof updateDiaryFixedActionBarPosition === 'function') {
+    updateDiaryFixedActionBarPosition();
+  }
 }
 

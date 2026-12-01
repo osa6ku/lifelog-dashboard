@@ -1,7 +1,17 @@
 {
-  "version": "v1.41.0",
-  "updatedAt": "2026-12-01T10:25:00+09:00",
+  "version": "v1.42.0",
+  "updatedAt": "2026-12-01T10:50:00+09:00",
   "history": [
+    {
+      "version": "v1.42.0",
+      "date": "2026-12-01",
+      "title": "日記編集画面の保存ボタン固定アクションバー化＆キーボード追従対応",
+      "items": [
+        "日記編集モーダル下部に position:fixed の固定アクションバー（キャンセル／保存ボタン一本化）を常時表示し、ソフトウェアキーボード表示中でもワンタップで保存できるよう改善（3-64）",
+        "viewport メタへ interactive-widget=resizes-content を追加するとともに、VisualViewport API（resize / scroll）によるキーボード高さ追従フォールバックを併用し、二重オフセットなしでキーボード上端に追従・閉鎖時復帰を実現（3-64）",
+        "日記編集領域（.modal-diary-sheet）および本文テキストエリアへ下パディング・scroll-padding-bottom・scroll-margin-bottom を確保し、本文末尾行まで固定バー・キーボードに隠れずスクロール編集できるよう対応（3-64）"
+      ]
+    },
     {
       "version": "v1.41.0",
       "date": "2026-12-01",

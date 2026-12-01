@@ -756,6 +756,9 @@ function openDiaryModal() {
     showToast('下書きを復元しました', 'info', null, 3000);
   }
   document.getElementById('modal-diary').classList.add('open');
+  if (typeof updateDiaryFixedActionBarPosition === 'function') {
+    updateDiaryFixedActionBarPosition();
+  }
 }
 
 function openEditDiaryModal(row, id) {
@@ -796,6 +799,9 @@ function openEditDiaryModal(row, id) {
     showToast('下書きを復元しました', 'info', null, 3000);
   }
   document.getElementById('modal-diary').classList.add('open');
+  if (typeof updateDiaryFixedActionBarPosition === 'function') {
+    updateDiaryFixedActionBarPosition();
+  }
 }
 
 async function goToMealDate(date) {
