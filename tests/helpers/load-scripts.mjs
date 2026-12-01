@@ -149,6 +149,7 @@ export function loadGasContext(overrides = {}) {
     'gas/Watch.gs',
     'gas/Diary.gs',
     'gas/Meals.gs',
+    'gas/Osm.gs',
   ];
   for (const rel of files) {
     const src = fs.readFileSync(path.join(REPO, rel), 'utf8');

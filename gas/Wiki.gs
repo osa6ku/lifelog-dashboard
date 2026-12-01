@@ -10,6 +10,9 @@ function onOpen() {
     .addSeparator()
     .addItem('🌙 年別Doc深夜バッチ同期を設定（毎日3時）', 'installNightlyDocSyncTrigger')
     .addItem('📄 変更のあった年別Docを今すぐ同期', 'syncDirtyDiaryDocsNightly')
+    .addSeparator()
+    .addItem('🗺️ OSM登録キューを今すぐ実行', 'processOsmRegistrationQueue')
+    .addItem('⏱️ OSM登録キュー自動実行トリガーを設定（1時間毎）', 'setupOsmQueueTrigger')
     .addToUi();
 }
 

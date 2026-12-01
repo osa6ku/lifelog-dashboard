@@ -166,9 +166,16 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng) {
 }
 
 function addInlineDiaryLocationFromInput(rowNum) {
-  const input = document.getElementById(`inline-loc-input-diary-${Number(rowNum)}`);
+  const r = Number(rowNum);
+  const input = document.getElementById(`inline-loc-input-diary-${r}`);
   if (!input) return;
-  addInlineDiaryLocation(rowNum, input.value, null, null);
+  const rawVal = input.value.trim();
+  if (!rawVal) return;
+  addInlineDiaryLocation(r, rawVal, null, null);
+  const added = inlineDiaryLocations.find(l => l.name === rawVal);
+  if (added && !hasValidCoords(added)) {
+    promptOsmRegistrationIfUnmatched({ name: rawVal, mode: 'inline', rowNum: r });
+  }
 }
 
 function removeInlineDiaryLocation(rowNum, idx) {
@@ -621,9 +628,16 @@ function addLocationFromInput() {
   const inp = document.getElementById('d-loc');
   const val = inp.value.trim();
   if (!val) return;
-  val.split(/\r?\n/).forEach(v => addDiaryLocation(v));
+  const names = val.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
+  names.forEach(v => addDiaryLocation(v));
   inp.value = '';
   document.getElementById('loc-status').textContent = `場所を追加しました（計${diaryLocations.length}件）`;
+  if (names.length === 1) {
+    const added = diaryLocations.find(l => l.name === names[0]);
+    if (added && !hasValidCoords(added)) {
+      promptOsmRegistrationIfUnmatched({ name: names[0], mode: 'modal', rowNum: null });
+    }
+  }
 }
 
 function moveDiaryLocation(idx, delta) {
@@ -913,6 +927,7 @@ async function fetchNearbyLocations() {
   }
 }
 
+
 async function searchLocationByKeyword() {
   const q = document.getElementById('d-loc').value.trim();
   const statusEl = document.getElementById('loc-status');
@@ -949,4 +964,219 @@ async function searchLocationByKeyword() {
     btn.disabled = false;
   }
 }
+
+// ============================================================
+// 3-66: 未ヒット場所の OpenStreetMap (OSM) 登録フロー＆ピン微調整
+// ============================================================
+const OSM_CATEGORY_TAGS = {
+  'レストラン': { amenity: 'restaurant' },
+  '居酒屋': { amenity: 'pub' },
+  'カフェ': { amenity: 'cafe' },
+  'パン屋': { shop: 'bakery' },
+  'その他': {},
+};
+
+const OSM_FALLBACK_COORDS = { lat: 35.681236, lng: 139.767125 };
+let osmRegisterContext = null;
+let osmRegisterMap = null;
+let osmRegisterMarker = null;
+let osmRegisterCoords = { lat: OSM_FALLBACK_COORDS.lat, lng: OSM_FALLBACK_COORDS.lng };
+
+function buildOsmTagsForCategory(name, category, note) {
+  const cleanName = String(name || '').trim();
+  const cat = String(category || 'その他').trim();
+  const base = OSM_CATEGORY_TAGS[cat] || {};
+  const tags = { name: cleanName, ...base };
+  const cleanNote = String(note || '').trim();
+  if (cleanNote) tags.note = cleanNote;
+  return tags;
+}
+
+function promptOsmRegistrationIfUnmatched({ name, mode, rowNum }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return false;
+  if (typeof confirm !== 'function') return false;
+  const ok = confirm(`「${cleanName}」は座標が見つかりませんでした。\nOpenStreetMap（OSM）にも登録しますか？\n（OK：現在地GPSからピン位置を調整して登録 / キャンセル：名称のみで日記に追加）`);
+  if (!ok) return false;
+  openOsmRegisterModal({ name: cleanName, mode, rowNum });
+  return true;
+}
+
+function updateOsmRegisterCoordDisplay(lat, lng, statusPrefix = '') {
+  osmRegisterCoords = { lat: Number(lat), lng: Number(lng) };
+  const label = document.getElementById('osm-reg-coord-label');
+  if (label) {
+    const prefix = statusPrefix ? `${statusPrefix} ` : '';
+    label.textContent = `${prefix}緯度 ${osmRegisterCoords.lat.toFixed(6)}, 経度 ${osmRegisterCoords.lng.toFixed(6)}`;
+  }
+}
+
+function initOsmRegisterMap(lat, lng) {
+  const mapEl = document.getElementById('osm-reg-map');
+  const Leaflet = typeof window !== 'undefined' ? window.L : null;
+  if (!mapEl || !Leaflet || typeof Leaflet.map !== 'function') return;
+
+  if (!osmRegisterMap) {
+    osmRegisterMap = Leaflet.map(mapEl, { zoomControl: true }).setView([lat, lng], 17);
+    Leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors',
+    }).addTo(osmRegisterMap);
+    const pinIcon = Leaflet.divIcon({
+      className: 'osm-pin-marker',
+      html: '📍',
+      iconSize: [30, 30],
+      iconAnchor: [15, 28],
+    });
+    osmRegisterMarker = Leaflet.marker([lat, lng], { draggable: true, icon: pinIcon }).addTo(osmRegisterMap);
+    osmRegisterMarker.on('dragend', () => {
+      const pos = osmRegisterMarker.getLatLng();
+      updateOsmRegisterCoordDisplay(pos.lat, pos.lng, 'ピン調整済:');
+    });
+    osmRegisterMap.on('click', (ev) => {
+      if (!ev || !ev.latlng) return;
+      osmRegisterMarker.setLatLng(ev.latlng);
+      updateOsmRegisterCoordDisplay(ev.latlng.lat, ev.latlng.lng, 'ピン調整済:');
+    });
+  } else {
+    osmRegisterMap.setView([lat, lng], 17);
+    if (osmRegisterMarker) osmRegisterMarker.setLatLng([lat, lng]);
+  }
+  setTimeout(() => {
+    if (osmRegisterMap && typeof osmRegisterMap.invalidateSize === 'function') {
+      osmRegisterMap.invalidateSize();
+    }
+  }, 60);
+}
+
+function refreshOsmRegisterGps() {
+  const label = document.getElementById('osm-reg-coord-label');
+  const btn = document.getElementById('btn-osm-reg-gps');
+  if (label) label.textContent = '📡 現在地GPSを取得中...';
+  if (btn) btn.disabled = true;
+
+  const fallback = getSearchReferencePoint(diaryLocations.length > 0 ? diaryLocations : inlineDiaryLocations) || OSM_FALLBACK_COORDS;
+
+  if (typeof navigator === 'undefined' || !navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+    updateOsmRegisterCoordDisplay(fallback.lat, fallback.lng, 'GPS非対応のため初期位置を表示（ピンを移動してください）:');
+    initOsmRegisterMap(fallback.lat, fallback.lng);
+    if (btn) btn.disabled = false;
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      updateOsmRegisterCoordDisplay(lat, lng, '現在地GPS取得済:');
+      initOsmRegisterMap(lat, lng);
+      if (btn) btn.disabled = false;
+    },
+    () => {
+      updateOsmRegisterCoordDisplay(fallback.lat, fallback.lng, 'GPS取得失敗（ピンを手動で移動してください）:');
+      initOsmRegisterMap(fallback.lat, fallback.lng);
+      if (btn) btn.disabled = false;
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+  );
+}
+
+function openOsmRegisterModal({ name, mode, rowNum }) {
+  osmRegisterContext = { originalName: name, mode: mode || 'modal', rowNum: rowNum !== undefined ? rowNum : null };
+  const nameEl = document.getElementById('osm-reg-name');
+  const catEl = document.getElementById('osm-reg-category');
+  const noteEl = document.getElementById('osm-reg-note');
+  if (nameEl) nameEl.value = name || '';
+  if (catEl) catEl.value = 'レストラン';
+  if (noteEl) noteEl.value = '';
+  const modal = document.getElementById('modal-osm-register');
+  if (modal) modal.classList.add('open');
+  refreshOsmRegisterGps();
+}
+
+function closeOsmRegisterModal() {
+  const modal = document.getElementById('modal-osm-register');
+  if (modal) modal.classList.remove('open');
+  osmRegisterContext = null;
+}
+
+async function confirmOsmRegisterModal() {
+  const nameEl = document.getElementById('osm-reg-name');
+  const catEl = document.getElementById('osm-reg-category');
+  const noteEl = document.getElementById('osm-reg-note');
+  const name = String((nameEl && nameEl.value) || '').trim();
+  if (!name) {
+    if (typeof alert === 'function') alert('スポット名を入力してください');
+    return;
+  }
+  const category = String((catEl && catEl.value) || 'その他').trim();
+  const note = String((noteEl && noteEl.value) || '').trim();
+  const lat = Number(osmRegisterCoords.lat);
+  const lng = Number(osmRegisterCoords.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    if (typeof alert === 'function') alert('座標が取得できていません');
+    return;
+  }
+
+  const ctx = osmRegisterContext || { originalName: name, mode: 'modal', rowNum: null };
+  let diaryId = '';
+  let diaryDate = '';
+
+  // 1) ピン確定時点で即座に日記側の場所にも座標を反映（バッジは即座に座標ありになる）
+  if (ctx.mode === 'inline' && ctx.rowNum !== null) {
+    const r = Number(ctx.rowNum);
+    const idx = inlineDiaryLocations.findIndex(l => l.name === ctx.originalName || l.name === name);
+    const nextLoc = { name, lat, lng };
+    if (idx >= 0) inlineDiaryLocations[idx] = nextLoc;
+    else inlineDiaryLocations.push(nextLoc);
+    inlineDiaryOrigCoords.set(name, { lat, lng });
+    saveLocationToHistory([nextLoc]);
+    renderInlineDiaryLocChips(r);
+    const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
+    if (statusEl) statusEl.textContent = `OSM登録座標を反映: ${name} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    const entry = diaryData.find(d => Number(d.row) === r);
+    if (entry) {
+      diaryId = String(entry.id || '');
+      diaryDate = String(entry.date || '');
+    }
+  } else {
+    const idx = diaryLocations.findIndex(l => l.name === ctx.originalName || l.name === name);
+    const nextLoc = { name, lat, lng };
+    if (idx >= 0) diaryLocations[idx] = nextLoc;
+    else diaryLocations.push(nextLoc);
+    saveLocationToHistory([nextLoc]);
+    renderLocationChips();
+    if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
+    const statusEl = document.getElementById('loc-status');
+    if (statusEl) statusEl.textContent = `OSM登録座標を反映: ${name} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    diaryId = editingDiary ? String(editingDiary.id || '') : '';
+    diaryDate = document.getElementById('d-date')?.value || '';
+  }
+
+  closeOsmRegisterModal();
+
+  // 2) GAS 側の「OSM登録キュー」へ非同期積載（失敗しても日記側の登録は妨げない）
+  try {
+    const res = await apiPost('enqueueOsmNode', {
+      diaryId,
+      diaryDate,
+      name,
+      lat,
+      lng,
+      category,
+      note,
+    });
+    if (!res || !res.ok) {
+      throw new Error((res && res.error) || 'キュー積載に失敗しました');
+    }
+    if (typeof showToast === 'function') {
+      showToast(`🗺️ 「${name}」をOSM登録キューへ追加しました`, 'success', null, 3200);
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') {
+      showToast(`⚠️ OSMキュー送信に失敗（日記の座標は保持済）: ${err.message || err}`, 'error', null, 4500);
+    }
+  }
+}
+
 

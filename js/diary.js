@@ -325,6 +325,20 @@ function onDetailContentTap(type, row, id, event) {
   else openEditWatchModal(Number(row), id);
 }
 
+function renderDiaryLocationBadgeHtml(loc, opts = {}) {
+  const hasCoord = loc && loc.lat !== null && loc.lng !== null && loc.lat !== undefined && loc.lng !== undefined;
+  const compact = Boolean(opts.compact);
+  const href = hasCoord
+    ? `https://www.google.com/maps/search/?api=1&query=${loc.lat},${loc.lng}`
+    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc.name)}`;
+  const cls = `loc-badge${compact ? ' compact' : ''}${hasCoord ? '' : ' loc-no-coord'}`;
+  const title = hasCoord ? `${loc.lat},${loc.lng}` : '座標なし（名称検索・OSM未登録候補）';
+  const label = hasCoord
+    ? (compact ? `📍${esc(loc.name)}` : `📍 ${esc(loc.name)}`)
+    : (compact ? `🏷️${esc(loc.name)}?` : `🏷️ ${esc(loc.name)}（座標なし）`);
+  return `<a class="${cls}" target="_blank" rel="noopener" title="${esc(title)}" href="${href}">${label}</a>`;
+}
+
 function renderDiaryDetailView(d) {
   const detailEl = document.getElementById('diary-detail-view');
   if (!detailEl || !d) return;
@@ -341,13 +355,7 @@ function renderDiaryDetailView(d) {
     mapLinkHtml = `<a class="loc-badge" style="background:#ecfdf5;color:#047857;border-color:#a7f3d0;" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/${dirPath}">🗺️ Googleマップで経路を開く (${coordLocs.length}地点)</a>`;
   }
   const locHtml = locs.length > 0
-    ? `<div class="meta-row">${locs.map(l => {
-        const hasCoord = l.lat !== null && l.lng !== null;
-        const href = hasCoord
-          ? `https://www.google.com/maps/search/?api=1&query=${l.lat},${l.lng}`
-          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.name)}`;
-        return `<a class="loc-badge" target="_blank" rel="noopener" href="${href}">📍 ${esc(l.name)}</a>`;
-      }).join('')}${mapLinkHtml}</div>`
+    ? `<div class="meta-row">${locs.map(l => renderDiaryLocationBadgeHtml(l, { compact: false })).join('')}${mapLinkHtml}</div>`
     : '';
   const mediaHtml = ids.length > 0
     ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openImagePreview('${esc(fid)}','${esc(urls[i] || '')}')">`).join('')}</div>`
@@ -589,13 +597,7 @@ function buildDiaryCardHtml(d) {
   const ids = d.imageIds || [];
   const urls = d.imageUrls || [];
   const locs = normalizeDiaryLocations(d);
-  const locBadgesHtml = locs.slice(0, 3).map(l => {
-    const hasCoord = l.lat !== null && l.lng !== null;
-    const href = hasCoord
-      ? `https://www.google.com/maps/search/?api=1&query=${l.lat},${l.lng}`
-      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l.name)}`;
-    return `<a class="loc-badge compact" target="_blank" rel="noopener" title="${hasCoord ? `${l.lat},${l.lng}` : '名称検索'}" href="${href}">📍${esc(l.name)}</a>`;
-  }).join('') + (locs.length > 3 ? `<span class="compact-more-badge">+${locs.length - 3}</span>` : '');
+  const locBadgesHtml = locs.slice(0, 3).map(l => renderDiaryLocationBadgeHtml(l, { compact: true })).join('') + (locs.length > 3 ? `<span class="compact-more-badge">+${locs.length - 3}</span>` : '');
 
   const photoCount = Math.max(ids.length, urls.length, Number(d.imageCount || 0));
   const photoBadgeHtml = photoCount > 0 ? `<span class="compact-photo-badge">📷${photoCount}</span>` : '';

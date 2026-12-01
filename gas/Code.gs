@@ -96,6 +96,7 @@ function doPost(e) {
     if (action === 'batchSortDiaryPhotos') return jsonResponse_(batchSortDiaryPhotos(p));
     if (action === 'batchUpdateDiaryLocations') return jsonResponse_(batchUpdateDiaryLocations(p));
     if (action === 'batchUpdateWatchMemos') return jsonResponse_(batchUpdateWatchMemos(p));
+    if (action === 'enqueueOsmNode') return jsonResponse_(enqueueOsmNode_(p));
     return jsonResponse_({ ok: false, error: 'Unknown action: ' + action });
   } catch (err) {
     console.error('[doPost error]', {
