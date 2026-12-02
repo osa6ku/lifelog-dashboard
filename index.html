@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.46.0</title>
+  <title>ライフログ・ダッシュボード v1.47.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.46.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.47.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -65,7 +65,7 @@
       <button type="button" class="toolbar-btn" id="watch-year-next" onclick="stepWatchYear(1)" title="次の年" disabled>▶</button>
       <select class="toolbar-select compact" id="watch-sort" onchange="runWatchServerQuery()" aria-label="並び順">
         <option value="updated_desc" selected>更新順</option>
-        <option value="desc">視聴日順</option>
+        <option value="desc">作成日順</option>
         <option value="asc">古順</option>
         <option value="rating_desc">評価</option>
       </select>
@@ -183,7 +183,7 @@
     </div>
     <div class="meal-grid">
       <div class="field"><label>評価（1〜5）</label><select id="w-rating"><option value="">未評価</option><option value="5">★★★★★ (5)</option><option value="4">★★★★ (4)</option><option value="3">★★★ (3)</option><option value="2">★★ (2)</option><option value="1">★ (1)</option></select></div>
-      <div class="field"><label>鑑賞日</label><input id="w-date" type="date"></div>
+      <div class="field"><label>作成日</label><input id="w-date" type="date"></div>
     </div>
     <div class="field"><label>公開年・放送年</label><input id="w-year" placeholder="例: 2026"></div>
     <div class="field">

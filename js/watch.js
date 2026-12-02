@@ -16,6 +16,20 @@ function formatLocalNowTimestamp() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function formatWatchUpdatedAtLabel(raw) {
+  const s = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (!s) return '';
+  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[T\s](\d{1,2}):(\d{2})/);
+  if (m) {
+    return `${m[1]}/${m[2].padStart(2, '0')}/${m[3].padStart(2, '0')} ${m[4].padStart(2, '0')}:${m[5]}`;
+  }
+  const mDate = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (mDate) {
+    return `${mDate[1]}/${mDate[2].padStart(2, '0')}/${mDate[3].padStart(2, '0')}`;
+  }
+  return '';
+}
+
 function sortWatchList(list, sortMode) {
   const mode = String(sortMode || 'updated_desc').trim();
   const cmpDescEmptyLast = (aVal, bVal) => {
@@ -259,6 +273,7 @@ function renderWatchDetailView(item) {
     ? `<div class="related-url-row"><a class="related-url-badge" target="_blank" rel="noopener noreferrer" href="${esc(String(item.notionUrl).trim())}" onclick="event.stopPropagation()">🔗 Notion元ページを開く</a></div>`
     : '';
   const rowNum = Number(item.row || 0);
+  const updatedLabel = formatWatchUpdatedAtLabel(item.updatedAt);
   detailEl.innerHTML = `
     <div class="detail-topbar">
       <button type="button" class="btn-sm" onclick="closeWatchDetailView()">← 一覧に戻る</button>
@@ -275,7 +290,8 @@ function renderWatchDetailView(item) {
       <div class="meta-row" style="margin-top:6px;align-items:center;">
         <span class="tag-pill">${esc(item.category || 'その他')}</span>
         ${releaseYearLabel ? `<span class="tag-pill release-year-pill">${esc(releaseYearLabel)}</span>` : ''}
-        ${item.watchDate ? `<span>📅 ${esc(item.watchDate)}</span>` : ''}
+        ${item.watchDate ? `<span title="作成日">📅 作成日: ${esc(item.watchDate)}</span>` : ''}
+        ${updatedLabel ? `<span class="watch-updated-at">更新: ${esc(updatedLabel)}</span>` : ''}
         ${stars ? `<span style="color:#f59e0b;font-weight:700;">${stars}</span>` : ''}
         ${platformChipsHtml}
       </div>
@@ -531,6 +547,7 @@ function renderWatch() {
     const bClass = item.status === '進行中' ? 'b-inprog' : item.status === '完了' ? 'b-done' : 'b-todo';
     const stars = item.rating ? '★'.repeat(Number(item.rating)) : '';
     const cleanTitle = sanitizeDisplayText(item.title);
+    const updatedLabel = formatWatchUpdatedAtLabel(item.updatedAt);
     const memoSnippet = item.memo
       ? `<div class="card-cast compact-memo list-snippet">${renderRichText(item.memo)}</div>`
       : '';
@@ -542,7 +559,8 @@ function renderWatch() {
         </div>
         <div class="meta-row compact-meta">
           <span class="tag-pill">${esc(item.category)}</span>
-          ${item.watchDate ? `<span>${esc(item.watchDate)}</span>` : ''}
+          ${item.watchDate ? `<span title="作成日">作成: ${esc(item.watchDate)}</span>` : ''}
+          ${updatedLabel ? `<span class="watch-updated-at">更新: ${esc(updatedLabel)}</span>` : ''}
           ${stars ? `<span style="color:#f59e0b;font-weight:700;">${stars}</span>` : ''}
           ${item.platform ? `<span class="tag-pill">${esc(item.platform)}</span>` : ''}
         </div>
@@ -1037,7 +1055,7 @@ function renderWikiCandidateCards() {
   if (statusEl) {
     const qInfo = wikiPreviewState.cleanedTitle ? `検索語: 「${wikiPreviewState.cleanedTitle}」` : '';
     const hInfo = wikiPreviewState.extraHint ? `＋ヒント: 「${wikiPreviewState.extraHint}」` : '';
-    const modeNote = '感想メモ・ステータス・鑑賞日・評価・既存関連URLは保護されます。';
+    const modeNote = '感想メモ・ステータス・作成日・評価・既存関連URLは保護されます。';
     statusEl.textContent = qInfo ? `${qInfo}${hInfo} ／ ${modeNote}` : modeNote;
   }
 

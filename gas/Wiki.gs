@@ -5,6 +5,7 @@ function onOpen() {
     .addItem('「自動補完」チェック済みの行を実行', 'enrichCheckedRows')
     .addSeparator()
     .addItem('プラットフォーム表記揺れを正規化（全行）', 'normalizeAllPlatforms')
+    .addItem('📝 鑑賞記録DBヘッダを「作成日」へ移行（関連タブ含む）', 'migrateWatchCreatedAtHeaders')
     .addItem('🧹 鑑賞記録DBのHTMLタグ残骸を一括クレンジング（バックアップ付）', 'cleanseWatchHtmlTags')
     .addItem('🔗 鑑賞記録DBのメモ内URLを関連URL欄へ一括移管（バックアップ付）', 'migrateWatchMemoUrls')
     .addSeparator()

@@ -53,7 +53,7 @@ const COL = {
   AUTO_FETCH: 2,     // チェックボックス（スマホ対応トリガー）
   TITLE: 3,          // タイトル
   CATEGORY: 4,       // 区分（ドラマ / 映画 / アニメ / 本 / その他）
-  WATCH_DATE: 5,     // 鑑賞日・完了日
+  WATCH_DATE: 5,     // 作成日（API互換のため内部フィールド名は watchDate 維持）
   STATUS: 6,         // ステータス
   RATING: 7,         // 評価（スコア）
   PLATFORM: 8,       // プラットフォーム（正規化済み）

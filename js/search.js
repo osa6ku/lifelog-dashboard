@@ -202,7 +202,7 @@ function renderCrossSearchResults() {
             <span style="font-size:13px;font-weight:700;">${esc(w.title)} <span class="tag-pill">${esc(w.status || '')}</span></span>
             <span style="display:inline-flex;align-items:center;gap:4px;">${badge}<span style="font-size:11px;color:#047857;font-weight:700;white-space:nowrap;">開く ›</span></span>
           </div>
-          <div style="font-size:12px;color:var(--muted);margin-top:2px;">${esc(w.watchDate || '')} ${w.cast ? '👥 ' + esc(w.cast.slice(0, 60)) : ''}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px;">${w.watchDate ? `作成日: ${esc(w.watchDate)}` : ''} ${w.cast ? '👥 ' + esc(w.cast.slice(0, 60)) : ''}</div>
           ${w.memo ? `<div style="font-size:12px;margin-top:4px;white-space:pre-wrap;">${esc(String(w.memo).slice(0, 120))}</div>` : ''}
         </div>`;
       }).join('');

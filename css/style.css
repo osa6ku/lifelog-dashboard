@@ -122,6 +122,7 @@
     .b-done { background: #dcfce7; color: #15803d; }
     .b-todo { background: #f3f4f6; color: #4b5563; }
     .meta-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+    .watch-updated-at { font-size: 11px; color: var(--muted); white-space: nowrap; }
     .tag-pill { background: #f3f4f6; padding: 2px 8px; border-radius: 6px; color: #374151; }
     .card-cast { font-size: 12px; color: #4b5563; margin-top: 8px; }
     .card-summary { font-size: 13px; color: #374151; margin-top: 8px; background: #f9fafb; padding: 8px 10px; border-radius: 8px; }

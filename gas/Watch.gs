@@ -1,4 +1,73 @@
 const WATCH_UPDATED_AT_HEADER_ = '更新日時';
+const WATCH_CREATED_AT_HEADER_ = '作成日';
+const WATCH_OLD_DATE_HEADERS_ = ['鑑賞日・完了日', '鑑賞日'];
+
+function ensureWatchCreatedAtHeader_(sheet) {
+  if (!sheet) return { changed: false, col: COL.WATCH_DATE };
+  const lastCol = Math.max(COL.WATCH_DATE, Number(sheet.getLastColumn() || COL.WATCH_DATE));
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  let changed = false;
+  for (let c = 0; c < headers.length; c++) {
+    const val = String(headers[c] || '').trim();
+    if (WATCH_OLD_DATE_HEADERS_.includes(val)) {
+      sheet.getRange(1, c + 1).setValue(WATCH_CREATED_AT_HEADER_);
+      changed = true;
+    }
+  }
+  return { changed, col: COL.WATCH_DATE };
+}
+
+/**
+ * 3-69: 鑑賞記録DBおよび関連ビュータブ（進行中一覧・鑑賞記録一覧 等）の
+ * 「鑑賞日・完了日」「鑑賞日」ヘッダ・数式ラベルを「作成日」へ安全に移行する。
+ */
+function migrateWatchCreatedAtHeaders() {
+  const ss = SpreadsheetApp.openById(WATCH_SS_ID);
+  const mainSheet = ss.getSheetByName(SHEET_NAME);
+  if (!mainSheet) throw new Error(`Sheet not found: ${SHEET_NAME}`);
+
+  const updatedSheets = [];
+  const mainRes = ensureWatchCreatedAtHeader_(mainSheet);
+  if (mainRes.changed) updatedSheets.push(SHEET_NAME);
+
+  const allSheets = typeof ss.getSheets === 'function' ? ss.getSheets() : [];
+  for (let i = 0; i < allSheets.length; i++) {
+    const s = allSheets[i];
+    const sName = typeof s.getName === 'function' ? s.getName() : '';
+    if (!sName || sName === SHEET_NAME || /backup/i.test(sName)) continue;
+    const lc = Number(s.getLastColumn() || 0);
+    const lr = Number(s.getLastRow() || 0);
+    if (lc < 1 || lr < 1) continue;
+    let sheetChanged = false;
+    const checkRows = Math.min(2, lr);
+    const range = s.getRange(1, 1, checkRows, lc);
+    const formulas = typeof range.getFormulas === 'function' ? range.getFormulas() : [];
+    const values = range.getValues();
+    for (let r = 0; r < checkRows; r++) {
+      for (let c = 0; c < lc; c++) {
+        const f = formulas[r] && formulas[r][c] ? String(formulas[r][c]) : '';
+        if (f && (f.includes('鑑賞日・完了日') || f.includes('鑑賞日'))) {
+          const nextF = f.replace(/鑑賞日・完了日/g, WATCH_CREATED_AT_HEADER_).replace(/鑑賞日/g, WATCH_CREATED_AT_HEADER_);
+          if (nextF !== f) {
+            s.getRange(r + 1, c + 1).setFormula(nextF);
+            sheetChanged = true;
+          }
+          continue;
+        }
+        if (r === 0) {
+          const v = String((values[0] && values[0][c]) || '').trim();
+          if (WATCH_OLD_DATE_HEADERS_.includes(v)) {
+            s.getRange(1, c + 1).setValue(WATCH_CREATED_AT_HEADER_);
+            sheetChanged = true;
+          }
+        }
+      }
+    }
+    if (sheetChanged) updatedSheets.push(sName);
+  }
+
+  return { ok: true, updatedSheets, targetHeader: WATCH_CREATED_AT_HEADER_ };
+}
 
 function findWatchUpdatedAtCol_(headers) {
   if (!Array.isArray(headers)) return 0;
@@ -523,9 +592,6 @@ function updateWatchCard(payload) {
 
     if (payload.status !== undefined) {
       sheet.getRange(row, COL.STATUS).setValue(payload.status);
-      if (payload.status === '完了' && !sheet.getRange(row, COL.WATCH_DATE).getValue()) {
-        sheet.getRange(row, COL.WATCH_DATE).setValue(Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd'));
-      }
     }
     if (payload.rating !== undefined) {
       sheet.getRange(row, COL.RATING).setValue(payload.rating);
@@ -587,10 +653,7 @@ function updateWatchFull(payload) {
     const rawPlat = payload.platform !== undefined ? String(payload.platform) : String(cur[COL.PLATFORM - 1] || '');
     const normPlat = normalizePlatforms_(rawPlat, `${title} ${memo}`);
     const status = payload.status !== undefined ? String(payload.status) : String(cur[COL.STATUS - 1] || '');
-    let watchDate = payload.watchDate !== undefined ? String(payload.watchDate || '') : formatDateVal_(cur[COL.WATCH_DATE - 1]);
-    if (status === '完了' && !watchDate) {
-      watchDate = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
-    }
+    const watchDate = payload.watchDate !== undefined ? String(payload.watchDate || '') : formatDateVal_(cur[COL.WATCH_DATE - 1]);
 
     sheet.getRange(row, COL.TITLE).setValue(title);
     if (payload.category !== undefined) sheet.getRange(row, COL.CATEGORY).setValue(payload.category);
