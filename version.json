@@ -1,7 +1,17 @@
 {
-  "version": "v1.45.0",
-  "updatedAt": "2026-12-01T21:40:00+09:00",
+  "version": "v1.46.0",
+  "updatedAt": "2026-12-02T10:15:00+09:00",
   "history": [
+    {
+      "version": "v1.46.0",
+      "date": "2026-12-02",
+      "title": "鑑賞記録の更新日時（updatedAt）保持＆更新順／視聴日順ソート切替対応",
+      "items": [
+        "鑑賞記録DBへ「更新日時」列（updatedAt）を動的追加し、新規追加（addWatch）・部分更新（updateWatch）・全項目更新（updateWatchFull）でJST日時（yyyy-MM-dd HH:mm:ss・プレーンテキスト書式@）をGAS側で一律記録（Wikipedia自動補完やskipUpdatedAt=trueバッチでは上書きしない）（3-68）",
+        "鑑賞記録一覧のデフォルト並び順を「更新順（updated_desc：空欄末尾＋ID降順2次ソート）」へ変更し、PWA側で新規追加・編集保存直後にローカル状態のupdatedAtを即時反映して再読込なしで先頭へ更新（3-68）",
+        "鑑賞記録ツールバーのソート切替UIを「更新順／視聴日順／古順／評価」へ拡充し、視聴日順（desc）でもwatchDate空欄を末尾＋ID降順で統一ソート（タグ検索・ステータスフィルタと併用可能）（3-68）"
+      ]
+    },
     {
       "version": "v1.45.0",
       "date": "2026-12-01",

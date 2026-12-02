@@ -337,7 +337,7 @@ async function openCrossSearchResult(type, idx) {
     if (!watchData.some(w => Number(w.row) === targetRow)) {
       watchData = [entry, ...watchData];
     }
-    const sortMode = document.getElementById('watch-sort')?.value || 'desc';
+    const sortMode = document.getElementById('watch-sort')?.value || 'updated_desc';
     const sorted = [...watchData].sort((a, b) => {
       if (sortMode === 'asc') return (a.watchDate || '9999-99-99').localeCompare(b.watchDate || '9999-99-99') || Number(a.id || 0) - Number(b.id || 0);
       if (sortMode === 'rating_desc') return (Number(b.rating) || 0) - (Number(a.rating) || 0) || String(b.watchDate || '').localeCompare(String(a.watchDate || ''));

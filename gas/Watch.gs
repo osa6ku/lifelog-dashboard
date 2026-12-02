@@ -1,8 +1,80 @@
+const WATCH_UPDATED_AT_HEADER_ = '更新日時';
+
+function findWatchUpdatedAtCol_(headers) {
+  if (!Array.isArray(headers)) return 0;
+  for (let i = 0; i < headers.length; i++) {
+    if (String(headers[i] || '').trim() === WATCH_UPDATED_AT_HEADER_) {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+function ensureWatchUpdatedAtCol_(sheet) {
+  const lastCol = Math.max(15, Number(sheet.getLastColumn() || 15));
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  const existing = findWatchUpdatedAtCol_(headers);
+  if (existing > 0) return existing;
+  const newCol = lastCol + 1;
+  sheet.getRange(1, newCol).setValue(WATCH_UPDATED_AT_HEADER_);
+  return newCol;
+}
+
+function formatWatchUpdatedAtVal_(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+  }
+  return String(val).trim();
+}
+
+function nowWatchJstTimestamp_() {
+  return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+}
+
+function writeWatchUpdatedAtCell_(sheet, row, updatedAtCol, tsStr) {
+  const cell = sheet.getRange(row, updatedAtCol);
+  if (typeof cell.setNumberFormat === 'function') {
+    cell.setNumberFormat('@');
+  }
+  cell.setValue(tsStr);
+}
+
+function sortWatchEntries_(list, sortMode) {
+  const mode = String(sortMode || 'updated_desc').trim();
+  const cmpDescEmptyLast = (aVal, bVal) => {
+    const aHas = Boolean(aVal);
+    const bHas = Boolean(bVal);
+    if (aHas && !bHas) return -1;
+    if (!aHas && bHas) return 1;
+    if (!aHas && !bHas) return 0;
+    return String(bVal).localeCompare(String(aVal));
+  };
+  if (mode === 'asc') {
+    list.sort((a, b) => {
+      const da = a.watchDate || '9999-99-99';
+      const db = b.watchDate || '9999-99-99';
+      return da.localeCompare(db) || (Number(a.id || 0) - Number(b.id || 0));
+    });
+  } else if (mode === 'rating_desc') {
+    list.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0)
+      || cmpDescEmptyLast(a.watchDate, b.watchDate)
+      || (Number(b.id || 0) - Number(a.id || 0)));
+  } else if (mode === 'desc' || mode === 'watch_desc') {
+    list.sort((a, b) => cmpDescEmptyLast(a.watchDate, b.watchDate) || (Number(b.id || 0) - Number(a.id || 0)));
+  } else {
+    // デフォルト：更新日時順（降順・空欄末尾＋2次ソートID降順）
+    list.sort((a, b) => cmpDescEmptyLast(a.updatedAt, b.updatedAt) || (Number(b.id || 0) - Number(a.id || 0)));
+  }
+  return list;
+}
+
 function getWatchEntries() {
   return withSheetRetry_(() => {
     const sheet = getSheetByNameOrThrow_(WATCH_SS_ID, SHEET_NAME);
     const values = sheet.getDataRange().getValues();
     if (values.length < 2) return [];
+    const updatedAtCol = findWatchUpdatedAtCol_(values[0]);
 
     const entries = [];
     for (let i = 1; i < values.length; i++) {
@@ -24,6 +96,7 @@ function getWatchEntries() {
         memo: String(r[COL.MEMO - 1] || ''),
         relatedUrl: String(r[COL.RELATED_URL - 1] || ''),
         notionUrl: String(r[COL.NOTION_URL - 1] || ''),
+        updatedAt: updatedAtCol > 0 ? formatWatchUpdatedAtVal_(r[updatedAtCol - 1]) : '',
       });
     }
     return entries.reverse();
@@ -55,7 +128,7 @@ function queryWatchEntries_(params) {
   const castTagFilters = parseWatchTagFilterParam_(params.castTag);
   const staffTagFilters = parseWatchTagFilterParam_(params.staffTag);
   const platformTagFilters = parseWatchTagFilterParam_(params.platformTag);
-  const sort = String(params.sort || 'desc').trim();
+  const sort = String(params.sort || 'updated_desc').trim();
   const limit = Number(params.limit || 0);
   const offset = Math.max(0, Number(params.offset || 0));
   const includeInProgress = String(params.includeInProgress || '') === '1';
@@ -122,17 +195,7 @@ function queryWatchEntries_(params) {
     return true;
   });
 
-  if (sort === 'asc') {
-    filtered.sort((a, b) => {
-      const da = a.watchDate || '9999-99-99';
-      const db = b.watchDate || '9999-99-99';
-      return da.localeCompare(db) || (Number(a.id || 0) - Number(b.id || 0));
-    });
-  } else if (sort === 'rating_desc') {
-    filtered.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0) || String(b.watchDate || '').localeCompare(String(a.watchDate || '')));
-  } else {
-    filtered.sort((a, b) => String(b.watchDate || '').localeCompare(String(a.watchDate || '')) || (Number(b.id || 0) - Number(a.id || 0)));
-  }
+  sortWatchEntries_(filtered, sort);
 
   const filteredCount = filtered.length;
   let entries = limit > 0 ? filtered.slice(offset, offset + limit) : filtered;
@@ -406,16 +469,25 @@ function addWatchEntry(payload) {
   ];
   sheet.appendRow(newRow);
   const insertedRow = sheet.getLastRow();
+  let updatedAtCol = 0;
+  if (!payload.skipUpdatedAt) {
+    updatedAtCol = ensureWatchUpdatedAtCol_(sheet);
+    writeWatchUpdatedAtCell_(sheet, insertedRow, updatedAtCol, nowWatchJstTimestamp_());
+  } else {
+    const lc = Math.max(15, Number(sheet.getLastColumn() || 15));
+    updatedAtCol = findWatchUpdatedAtCol_(sheet.getRange(1, 1, 1, lc).getValues()[0]);
+  }
 
   if (payload.autoWiki) {
     enrichRow_(sheet, insertedRow);
   }
-  const r = sheet.getRange(insertedRow, 1, 1, 15).getValues()[0];
-  return { ok: true, row: insertedRow, entry: formatWatchRow_(insertedRow, r) };
+  const readWidth = Math.max(15, updatedAtCol);
+  const r = sheet.getRange(insertedRow, 1, 1, readWidth).getValues()[0];
+  return { ok: true, row: insertedRow, entry: formatWatchRow_(insertedRow, r, updatedAtCol) };
 }
 
 
-function formatWatchRow_(row, r) {
+function formatWatchRow_(row, r, updatedAtCol) {
   return {
     row,
     id: r[COL.ID - 1],
@@ -432,10 +504,18 @@ function formatWatchRow_(row, r) {
     memo: String(r[COL.MEMO - 1] || ''),
     relatedUrl: String(r[COL.RELATED_URL - 1] || ''),
     notionUrl: String(r[COL.NOTION_URL - 1] || ''),
+    updatedAt: updatedAtCol && updatedAtCol > 0 ? formatWatchUpdatedAtVal_(r[updatedAtCol - 1]) : '',
   };
 }
 
 function updateWatchCard(payload) {
+  const isManualFieldEdit = payload.status !== undefined
+    || payload.rating !== undefined
+    || payload.memo !== undefined
+    || payload.cast !== undefined
+    || payload.staff !== undefined;
+  const shouldStampUpdatedAt = !payload.skipUpdatedAt && (isManualFieldEdit || !payload.runWiki);
+
   const res = withSheetRetry_(() => {
     const sheet = getSheetByNameOrThrow_(WATCH_SS_ID, SHEET_NAME);
     const row = resolveRowByIdOrIndex_(sheet, COL.ID, payload.row, payload.id);
@@ -464,15 +544,24 @@ function updateWatchCard(payload) {
     if (payload.staff !== undefined) {
       sheet.getRange(row, COL.STAFF).setValue(sanitizeHtmlText_(payload.staff));
     }
-    return { notFound: false, sheet, row };
+    let updatedAtCol = 0;
+    if (shouldStampUpdatedAt) {
+      updatedAtCol = ensureWatchUpdatedAtCol_(sheet);
+      writeWatchUpdatedAtCell_(sheet, row, updatedAtCol, nowWatchJstTimestamp_());
+    } else if (typeof sheet.getLastColumn === 'function') {
+      const lc = Math.max(15, Number(sheet.getLastColumn() || 15));
+      updatedAtCol = findWatchUpdatedAtCol_(sheet.getRange(1, 1, 1, lc).getValues()[0]);
+    }
+    return { notFound: false, sheet, row, updatedAtCol };
   }, { label: 'updateWatchCard' });
   if (res.notFound) return { ok: false, error: 'Watch entry not found' };
 
   if (payload.runWiki) {
     enrichRow_(res.sheet, res.row);
   }
-  const r = withSheetRetry_(() => res.sheet.getRange(res.row, 1, 1, 15).getValues()[0], { label: 'updateWatchCard_read' });
-  return Object.assign({ ok: true }, formatWatchRow_(res.row, r));
+  const readWidth = Math.max(15, res.updatedAtCol || 0);
+  const r = withSheetRetry_(() => res.sheet.getRange(res.row, 1, 1, readWidth).getValues()[0], { label: 'updateWatchCard_read' });
+  return Object.assign({ ok: true }, formatWatchRow_(res.row, r, res.updatedAtCol));
 }
 
 function updateWatchFull(payload) {
@@ -515,15 +604,24 @@ function updateWatchFull(payload) {
     if (payload.summary !== undefined) sheet.getRange(row, COL.SUMMARY).setValue(sanitizeHtmlText_(payload.summary));
     if (payload.memo !== undefined) sheet.getRange(row, COL.MEMO).setValue(memo);
     if (shouldWriteRelatedUrl) sheet.getRange(row, COL.RELATED_URL).setValue(relatedUrl);
-    return { notFound: false, sheet, row };
+    let updatedAtCol = 0;
+    if (!payload.skipUpdatedAt) {
+      updatedAtCol = ensureWatchUpdatedAtCol_(sheet);
+      writeWatchUpdatedAtCell_(sheet, row, updatedAtCol, nowWatchJstTimestamp_());
+    } else if (typeof sheet.getLastColumn === 'function') {
+      const lc = Math.max(15, Number(sheet.getLastColumn() || 15));
+      updatedAtCol = findWatchUpdatedAtCol_(sheet.getRange(1, 1, 1, lc).getValues()[0]);
+    }
+    return { notFound: false, sheet, row, updatedAtCol };
   }, { label: 'updateWatchFull' });
   if (res.notFound) return { ok: false, error: 'Watch entry not found' };
 
   if (payload.runWiki) {
     enrichRow_(res.sheet, res.row);
   }
-  const r = withSheetRetry_(() => res.sheet.getRange(res.row, 1, 1, 15).getValues()[0], { label: 'updateWatchFull_read' });
-  return { ok: true, entry: formatWatchRow_(res.row, r) };
+  const readWidth = Math.max(15, res.updatedAtCol || 0);
+  const r = withSheetRetry_(() => res.sheet.getRange(res.row, 1, 1, readWidth).getValues()[0], { label: 'updateWatchFull_read' });
+  return { ok: true, entry: formatWatchRow_(res.row, r, res.updatedAtCol) };
 }
 
 function deleteWatchEntry(payload) {

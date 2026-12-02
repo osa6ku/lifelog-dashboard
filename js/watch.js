@@ -10,9 +10,40 @@ function hasActiveWatchTags() {
   return watchSelectedCastTags.length > 0 || watchSelectedStaffTags.length > 0 || watchSelectedPlatformTags.length > 0;
 }
 
+function formatLocalNowTimestamp() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function sortWatchList(list, sortMode) {
+  const mode = String(sortMode || 'updated_desc').trim();
+  const cmpDescEmptyLast = (aVal, bVal) => {
+    const aHas = Boolean(aVal);
+    const bHas = Boolean(bVal);
+    if (aHas && !bHas) return -1;
+    if (!aHas && bHas) return 1;
+    if (!aHas && !bHas) return 0;
+    return String(bVal).localeCompare(String(aVal));
+  };
+  if (mode === 'asc') {
+    list.sort((a, b) => (a.watchDate || '9999-99-99').localeCompare(b.watchDate || '9999-99-99') || Number(a.id || 0) - Number(b.id || 0));
+  } else if (mode === 'rating_desc') {
+    list.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0)
+      || cmpDescEmptyLast(a.watchDate, b.watchDate)
+      || Number(b.id || 0) - Number(a.id || 0));
+  } else if (mode === 'desc' || mode === 'watch_desc') {
+    list.sort((a, b) => cmpDescEmptyLast(a.watchDate, b.watchDate) || Number(b.id || 0) - Number(a.id || 0));
+  } else {
+    // デフォルト：更新日時順（降順・空欄末尾＋2次ソートID降順）
+    list.sort((a, b) => cmpDescEmptyLast(a.updatedAt, b.updatedAt) || Number(b.id || 0) - Number(a.id || 0));
+  }
+  return list;
+}
+
 async function loadWatchData(opts = {}) {
   const q = document.getElementById('watch-search').value.trim();
-  const sort = document.getElementById('watch-sort').value || 'desc';
+  const sort = document.getElementById('watch-sort').value || 'updated_desc';
   const ym = watchPeriodFilter;
   const offset = Number(opts.offset || 0);
   const append = Boolean(opts.append);
@@ -46,7 +77,7 @@ async function loadWatchData(opts = {}) {
     }
   }
 
-  const isDefault = !q && !hasTags && !ym && sort === 'desc' && statusFilter === '進行中' && catFilter === 'ALL' && platFilter === 'ALL';
+  const isDefault = !q && !hasTags && !ym && sort === 'updated_desc' && statusFilter === '進行中' && catFilter === 'ALL' && platFilter === 'ALL';
 
   const params = {
     api: 'watch',
@@ -142,7 +173,7 @@ function onWatchYmChange() {
 
 function resetWatchQuery() {
   document.getElementById('watch-search').value = '';
-  document.getElementById('watch-sort').value = 'desc';
+  document.getElementById('watch-sort').value = 'updated_desc';
   watchPeriodFilter = '';
   watchSelectedCastTags = [];
   watchSelectedStaffTags = [];
@@ -476,7 +507,7 @@ function hasUnsavedWatchModalChanges() {
 
 function renderWatch() {
   const q = document.getElementById('watch-search').value.trim().toLowerCase();
-  const sortMode = document.getElementById('watch-sort').value;
+  const sortMode = document.getElementById('watch-sort').value || 'updated_desc';
   let list = watchData.filter(item => {
     if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
     if (catFilter !== 'ALL' && item.category !== catFilter) return false;
@@ -488,13 +519,7 @@ function renderWatch() {
     }
     return true;
   });
-  if (sortMode === 'asc') {
-    list.sort((a, b) => (a.watchDate || '9999-99-99').localeCompare(b.watchDate || '9999-99-99') || Number(a.id || 0) - Number(b.id || 0));
-  } else if (sortMode === 'rating_desc') {
-    list.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0) || String(b.watchDate || '').localeCompare(String(a.watchDate || '')));
-  } else {
-    list.sort((a, b) => String(b.watchDate || '').localeCompare(String(a.watchDate || '')) || Number(b.id || 0) - Number(a.id || 0));
-  }
+  sortWatchList(list, sortMode);
   const sliced = list.slice(0, watchDisplayLimit);
   const totalLabel = watchTotalCount > 0 ? watchTotalCount : watchData.length;
   document.getElementById('watch-count').textContent = `表示中: ${sliced.length}件 / 該当${Math.max(list.length, watchFilteredCount && (q || watchPeriodFilter || statusFilter !== '進行中') ? watchFilteredCount : list.length)}件（DB全${totalLabel}件）`;
@@ -658,8 +683,9 @@ async function saveInlineWatch(row, opts = {}) {
   const idx = watchData.findIndex(x => Number(x.row) === Number(row));
   if (idx < 0) return false;
   const prevItem = { ...watchData[idx] };
+  const nowTs = formatLocalNowTimestamp();
   const payload = { row: prevItem.row, id: prevItem.id, memo: newMemo };
-  const nextLocal = { ...prevItem, memo: newMemo };
+  const nextLocal = { ...prevItem, memo: newMemo, updatedAt: nowTs };
   if (newCast !== null && newCast !== String(prevItem.cast || '').trim()) {
     payload.cast = newCast;
     nextLocal.cast = newCast;
@@ -697,6 +723,7 @@ async function saveInlineWatch(row, opts = {}) {
       staff: updated.staff !== undefined ? updated.staff : nextLocal.staff,
       relatedUrl: updated.relatedUrl !== undefined ? updated.relatedUrl : prevItem.relatedUrl,
       notionUrl: updated.notionUrl !== undefined ? updated.notionUrl : prevItem.notionUrl,
+      updatedAt: updated.updatedAt || nextLocal.updatedAt,
     };
     if (waitForCommit) {
       activeInlineEdit = null;
@@ -742,6 +769,7 @@ async function quickUpdate(row, changes) {
         rating: updated.rating !== undefined ? updated.rating : existing.rating,
         relatedUrl: updated.relatedUrl !== undefined ? updated.relatedUrl : existing.relatedUrl,
         notionUrl: updated.notionUrl !== undefined ? updated.notionUrl : existing.notionUrl,
+        updatedAt: updated.updatedAt || (changes.skipUpdatedAt || (changes.runWiki && Object.keys(changes).length === 1) ? existing.updatedAt : formatLocalNowTimestamp()),
       };
     }
     renderWatch();
@@ -896,6 +924,7 @@ async function submitWatch() {
     memo: payload.memo,
     relatedUrl: payload.relatedUrl,
     notionUrl: isEdit ? (targetWatch.notionUrl || '') : '',
+    updatedAt: formatLocalNowTimestamp(),
   };
   if (isEdit) {
     const idx = watchData.findIndex(x => x.row === targetWatch.row || String(x.id) === String(targetWatch.id));
