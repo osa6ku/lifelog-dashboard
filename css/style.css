@@ -1047,3 +1047,67 @@
       text-align: center;
       font-variant-numeric: tabular-nums;
     }
+
+    /* 3-75: 場所チップ時刻入力・タイムライン下書きプレビューUI */
+    .loc-time-input {
+      font-size: 11px;
+      padding: 1px 4px;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      background: #ffffff;
+      color: #1e293b;
+      height: 24px;
+      width: auto;
+      max-width: 90px;
+    }
+    .loc-time-clear-btn {
+      font-size: 10px;
+      padding: 0 3px;
+      color: #64748b;
+    }
+    .timeline-draft-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+    .timeline-draft-hint {
+      font-size: 11px;
+      color: #6b7280;
+    }
+    .timeline-preview-box {
+      margin-top: 8px;
+      padding: 10px;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      background: #eff6ff;
+    }
+    .timeline-preview-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: #1e40af;
+      margin-bottom: 6px;
+    }
+    .timeline-preview-pre {
+      margin: 0 0 8px 0;
+      padding: 8px;
+      background: #ffffff;
+      border: 1px solid #dbeafe;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #111827;
+    }
+    .timeline-preview-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }

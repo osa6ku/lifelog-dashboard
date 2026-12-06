@@ -186,6 +186,7 @@ function hasUnsavedInlineChanges() {
     for (let i = 0; i < origLocs.length; i++) {
       if (origLocs[i].name !== inlineDiaryLocations[i].name) return true;
       if (origLocs[i].lat !== inlineDiaryLocations[i].lat || origLocs[i].lng !== inlineDiaryLocations[i].lng) return true;
+      if (String(origLocs[i].time || '') !== String(inlineDiaryLocations[i].time || '')) return true;
     }
     return false;
   }
@@ -228,11 +229,16 @@ async function startInlineEdit(type, row, event) {
     const entry = diaryData.find(d => Number(d.row) === targetRow);
     if (entry) {
       const locs = normalizeDiaryLocations(entry);
-      inlineDiaryLocations = locs.map(l => ({ name: l.name, lat: l.lat, lng: l.lng }));
+      inlineDiaryLocations = locs.map(l => {
+        const o = { name: l.name, lat: l.lat, lng: l.lng };
+        if (l.time) o.time = l.time;
+        return o;
+      });
       locs.forEach(l => {
         if (l.lat !== null && l.lng !== null) inlineDiaryOrigCoords.set(l.name, { lat: l.lat, lng: l.lng });
       });
     }
+    if (typeof inlineTimelinePreviewRows !== 'undefined') inlineTimelinePreviewRows.delete(targetRow);
   }
   renderDiary();
   renderWatch();
@@ -291,7 +297,10 @@ async function saveInlineDiary(row, opts = {}) {
   const newTitle = titleEl ? titleEl.value.trim() : String(prevEntry.title || '').trim();
   const resolvedLocs = inlineDiaryLocations.map(l => {
     const coords = resolveInlineLocationCoords(l.name, l.lat, l.lng);
-    return { name: l.name, lat: coords.lat, lng: coords.lng };
+    const t = typeof normalizeLocationTimeStr === 'function' ? normalizeLocationTimeStr(l.time) : String(l.time || '');
+    const out = { name: l.name, lat: coords.lat, lng: coords.lng };
+    if (t) out.time = t;
+    return out;
   });
   const newLocStr = resolvedLocs.map(l => l.name).join('\n');
 
@@ -627,7 +636,11 @@ function captureDiaryModalState() {
     time: document.getElementById('d-time')?.value || '',
     title: document.getElementById('d-title')?.value || '',
     body: document.getElementById('d-body')?.value || '',
-    locations: diaryLocations.map(l => ({ name: l.name, lat: l.lat, lng: l.lng })),
+    locations: diaryLocations.map(l => {
+      const o = { name: l.name, lat: l.lat, lng: l.lng };
+      if (l.time) o.time = l.time;
+      return o;
+    }),
     locDraft: document.getElementById('d-loc')?.value || '',
     mealType: document.getElementById('d-meal-type')?.value || '',
     cal: document.getElementById('d-cal')?.value || '',
@@ -664,7 +677,11 @@ function collectDiaryModalDraftData() {
     time: document.getElementById('d-time')?.value || '',
     title: document.getElementById('d-title')?.value || '',
     body: document.getElementById('d-body')?.value || '',
-    locations: diaryLocations.map(l => ({ name: l.name, lat: l.lat, lng: l.lng })),
+    locations: diaryLocations.map(l => {
+      const o = { name: l.name, lat: l.lat, lng: l.lng };
+      if (l.time) o.time = l.time;
+      return o;
+    }),
     locDraft: document.getElementById('d-loc')?.value || '',
     mealType: document.getElementById('d-meal-type')?.value || '',
     cal: document.getElementById('d-cal')?.value || '',
@@ -759,11 +776,15 @@ function applyDiaryAutoDraftToModal(draft) {
   if (draft.c !== undefined) setVal('d-c', draft.c);
   if (draft.advice !== undefined) setVal('d-nut-advice', draft.advice);
   if (Array.isArray(draft.locations)) {
-    diaryLocations = draft.locations.map(l => ({
-      name: String((l && l.name) || '').trim(),
-      lat: (l && l.lat !== undefined) ? l.lat : null,
-      lng: (l && l.lng !== undefined) ? l.lng : null,
-    })).filter(l => l.name);
+    diaryLocations = draft.locations.map(l => {
+      const o = {
+        name: String((l && l.name) || '').trim(),
+        lat: (l && l.lat !== undefined) ? l.lat : null,
+        lng: (l && l.lng !== undefined) ? l.lng : null,
+      };
+      if (l && l.time) o.time = String(l.time).trim();
+      return o;
+    }).filter(l => l.name);
     if (typeof renderLocationChips === 'function') renderLocationChips();
   }
   const bodyEl = document.getElementById('d-body');
@@ -831,6 +852,11 @@ function buildDiaryCardHtml(d) {
           </div>
           <div id="inline-loc-status-diary-${rowNum}" class="inline-loc-status"></div>
           <div id="inline-loc-suggest-diary-${rowNum}" class="loc-suggestions" style="display:none;"></div>
+          <div class="timeline-draft-bar">
+            <button type="button" class="btn-sm" id="inline-timeline-btn-${rowNum}" onclick="openInlineTimelineDraftPreview(${rowNum})" ${inlineDiaryLocations.length === 0 ? 'disabled title="位置情報を1件以上追加すると生成できます"' : ''}>🕒 タイムライン下書き生成</button>
+            <span id="inline-timeline-hint-${rowNum}" class="timeline-draft-hint">${inlineDiaryLocations.length === 0 ? '位置情報を1件以上追加すると生成できます' : ''}</span>
+          </div>
+          <div id="inline-timeline-preview-${rowNum}" class="timeline-preview-box" style="${(typeof inlineTimelinePreviewRows !== 'undefined' && inlineTimelinePreviewRows.has(rowNum) && inlineDiaryLocations.length > 0) ? 'display:block;' : 'display:none;'}">${(typeof inlineTimelinePreviewRows !== 'undefined' && inlineTimelinePreviewRows.has(rowNum) && inlineDiaryLocations.length > 0) ? buildTimelinePreviewPanelHtml(inlineDiaryLocations, 'inline', rowNum, d.body || '') : ''}</div>
         </div>
         <label class="inline-body-label">本文</label>
         <textarea id="inline-ta-diary-${rowNum}" class="inline-edit-ta editor-body-ta" oninput="autoResizeTextarea(this)" placeholder="出来事やメモ...">${esc(d.body || '')}</textarea>
@@ -931,6 +957,7 @@ function openDiaryModal() {
   if (diaryData.length === 0) loadDiaryData(false).catch(() => {});
   editingDiary = null;
   diaryLocations = [];
+  modalTimelinePreviewOpen = false;
   removedPhotoUrls = new Set();
   document.getElementById('diary-modal-title').textContent = '📓 日記を書く';
   document.getElementById('btn-save-diary').textContent = '日記を保存する';
@@ -978,6 +1005,7 @@ function openEditDiaryModal(row, id) {
   if (!entry) return;
   editingDiary = entry;
   diaryLocations = normalizeDiaryLocations(entry).map(x => ({ ...x }));
+  modalTimelinePreviewOpen = false;
   removedPhotoUrls = new Set();
   document.getElementById('diary-modal-title').textContent = '✏️ 日記を編集';
   document.getElementById('btn-save-diary').textContent = '変更を保存する';
@@ -1367,4 +1395,140 @@ async function deleteCurrentDiary() {
     showToast(`削除失敗（元に戻しました）: ${err.message || err}`, 'error', null, 5000);
   }
 }
+
+// ============================================================
+// 3-75: タイムライン下書きプレビュー＆本文挿入UI（モーダル・インライン共通）
+// ============================================================
+let modalTimelinePreviewOpen = false;
+const inlineTimelinePreviewRows = new Set();
+
+function buildTimelinePreviewPanelHtml(locs, mode, rowNum, currentBodyText) {
+  const res = typeof generateDiaryTimelineDraft === 'function'
+    ? generateDiaryTimelineDraft(locs)
+    : { text: '', hasLocations: false };
+  if (!res.hasLocations || !res.text) return '';
+  const hasBody = String(currentBodyText || '').trim().length > 0;
+  const r = Number(rowNum || 0);
+  const actionsHtml = hasBody
+    ? `<button type="button" class="btn-sm primary" onclick="insertTimelineDraftToBody('${mode}', ${r}, 'prepend')">⬆ 先頭へ挿入</button>
+       <button type="button" class="btn-sm primary" onclick="insertTimelineDraftToBody('${mode}', ${r}, 'append')">⬇ 末尾へ追記</button>`
+    : `<button type="button" class="btn-sm primary" onclick="insertTimelineDraftToBody('${mode}', ${r}, 'replace')">📝 本文へ挿入</button>`;
+  const closeFn = mode === 'modal' ? 'closeModalTimelineDraftPreview()' : `closeInlineTimelineDraftPreview(${r})`;
+  return `
+    <div class="timeline-preview-head">
+      <span>🕒 タイムライン下書きプレビュー（自動更新）</span>
+      <button type="button" class="btn-sm" onclick="${closeFn}">閉じる</button>
+    </div>
+    <pre class="timeline-preview-pre" id="${mode === 'modal' ? 'diary-timeline-preview-text' : `inline-timeline-preview-text-${r}`}">${esc(res.text)}</pre>
+    <div class="timeline-preview-actions">
+      ${actionsHtml}
+    </div>`;
+}
+
+function syncModalTimelineDraftUi() {
+  if (typeof document === 'undefined') return;
+  const btn = document.getElementById('btn-diary-timeline-draft');
+  const hint = document.getElementById('diary-timeline-hint');
+  const box = document.getElementById('diary-timeline-preview');
+  const hasLocs = Array.isArray(diaryLocations) && diaryLocations.length > 0;
+  if (btn) {
+    btn.disabled = !hasLocs;
+    btn.title = hasLocs ? '登録済み位置情報からタイムライン下書きを生成' : '位置情報を1件以上追加すると生成できます';
+  }
+  if (hint) {
+    hint.textContent = hasLocs ? '' : '位置情報を1件以上追加すると生成できます';
+  }
+  if (!box) return;
+  if (!hasLocs || !modalTimelinePreviewOpen) {
+    if (!hasLocs) modalTimelinePreviewOpen = false;
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  const bodyEl = document.getElementById('d-body');
+  box.innerHTML = buildTimelinePreviewPanelHtml(diaryLocations, 'modal', 0, bodyEl ? bodyEl.value : '');
+  box.style.display = 'block';
+}
+
+function openModalTimelineDraftPreview() {
+  if (!Array.isArray(diaryLocations) || diaryLocations.length === 0) return;
+  modalTimelinePreviewOpen = true;
+  syncModalTimelineDraftUi();
+}
+
+function closeModalTimelineDraftPreview() {
+  modalTimelinePreviewOpen = false;
+  syncModalTimelineDraftUi();
+}
+
+function syncInlineTimelineDraftUi(rowNum) {
+  if (typeof document === 'undefined') return;
+  const r = Number(rowNum);
+  const btn = document.getElementById(`inline-timeline-btn-${r}`);
+  const hint = document.getElementById(`inline-timeline-hint-${r}`);
+  const box = document.getElementById(`inline-timeline-preview-${r}`);
+  const hasLocs = Array.isArray(inlineDiaryLocations) && inlineDiaryLocations.length > 0;
+  if (btn) {
+    btn.disabled = !hasLocs;
+    btn.title = hasLocs ? '登録済み位置情報からタイムライン下書きを生成' : '位置情報を1件以上追加すると生成できます';
+  }
+  if (hint) {
+    hint.textContent = hasLocs ? '' : '位置情報を1件以上追加すると生成できます';
+  }
+  if (!box) return;
+  if (!hasLocs || !inlineTimelinePreviewRows.has(r)) {
+    if (!hasLocs) inlineTimelinePreviewRows.delete(r);
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  const ta = document.getElementById(`inline-ta-diary-${r}`);
+  box.innerHTML = buildTimelinePreviewPanelHtml(inlineDiaryLocations, 'inline', r, ta ? ta.value : '');
+  box.style.display = 'block';
+}
+
+function openInlineTimelineDraftPreview(rowNum) {
+  if (!Array.isArray(inlineDiaryLocations) || inlineDiaryLocations.length === 0) return;
+  inlineTimelinePreviewRows.add(Number(rowNum));
+  syncInlineTimelineDraftUi(rowNum);
+}
+
+function closeInlineTimelineDraftPreview(rowNum) {
+  inlineTimelinePreviewRows.delete(Number(rowNum));
+  syncInlineTimelineDraftUi(rowNum);
+}
+
+function insertTimelineDraftToBody(mode, rowNum, position) {
+  const r = Number(rowNum || 0);
+  const locs = mode === 'modal' ? diaryLocations : inlineDiaryLocations;
+  const draftText = typeof buildDiaryTimelineDraftText === 'function' ? buildDiaryTimelineDraftText(locs) : '';
+  if (!draftText) return;
+  const bodyEl = mode === 'modal'
+    ? document.getElementById('d-body')
+    : document.getElementById(`inline-ta-diary-${r}`);
+  if (!bodyEl) return;
+
+  const cur = String(bodyEl.value || '');
+  if (!cur.trim() || position === 'replace') {
+    bodyEl.value = draftText;
+  } else if (position === 'prepend') {
+    bodyEl.value = `${draftText}\n\n${cur.replace(/^\n+/, '')}`;
+  } else {
+    bodyEl.value = `${cur.replace(/\n+$/, '')}\n\n${draftText}`;
+  }
+
+  if (typeof autoResizeTextarea === 'function') {
+    autoResizeTextarea(bodyEl, mode === 'modal' ? 124 : 96);
+  }
+  if (mode === 'modal') {
+    if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
+    closeModalTimelineDraftPreview();
+  } else {
+    closeInlineTimelineDraftPreview(r);
+  }
+  if (typeof showToast === 'function') {
+    showToast('タイムライン下書きを本文へ挿入しました', 'success', null, 2200);
+  }
+}
+
 

@@ -126,6 +126,16 @@ function isFiniteCoord_(v) {
   return v !== '' && v !== null && v !== undefined && !isNaN(Number(v)) && isFinite(Number(v));
 }
 
+function normalizeLocationTime_(raw) {
+  const s = String(raw === null || raw === undefined ? '' : raw).trim();
+  const m = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return '';
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
 function normalizeLocationsPayload_(locText, locationsArr) {
   if (Array.isArray(locationsArr) && locationsArr.length > 0) {
     return locationsArr.map(x => {
@@ -133,7 +143,10 @@ function normalizeLocationsPayload_(locText, locationsArr) {
       const name = String((x && x.name) || '').trim();
       const lat = x && isFiniteCoord_(x.lat) ? Number(x.lat) : null;
       const lng = x && isFiniteCoord_(x.lng) ? Number(x.lng) : null;
-      return { name, lat, lng };
+      const time = normalizeLocationTime_(x && x.time);
+      const out = { name, lat, lng };
+      if (time) out.time = time;
+      return out;
     }).filter(x => x.name);
   }
   return String(locText || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(name => ({ name, lat: null, lng: null }));
@@ -338,8 +351,8 @@ function writeDiaryNutritionCols_(sheet, row, payload) {
   }
   if (hasLocs && cols.locJsonCol) {
     const norm = normalizeLocationsPayload_(payload.location, payload.locations);
-    const hasCoords = norm.some(l => l.lat !== null && l.lng !== null);
-    sheet.getRange(row, cols.locJsonCol).setValue(hasCoords ? JSON.stringify(norm) : '');
+    const hasExtra = norm.some(l => (l.lat !== null && l.lng !== null) || Boolean(l.time));
+    sheet.getRange(row, cols.locJsonCol).setValue(hasExtra ? JSON.stringify(norm) : '');
   }
 }
 
@@ -505,8 +518,8 @@ function applyDiaryExtraToArray_(rowArr, cols, payload, normLocs) {
   }
   if (payload.locations !== undefined && cols.locJsonCol) {
     const locs = normLocs || normalizeLocationsPayload_(payload.location, payload.locations);
-    const hasCoords = locs.some(l => l.lat !== null && l.lng !== null);
-    rowArr[cols.locJsonCol - 1] = hasCoords ? JSON.stringify(locs) : '';
+    const hasExtra = locs.some(l => (l.lat !== null && l.lng !== null) || Boolean(l.time));
+    rowArr[cols.locJsonCol - 1] = hasExtra ? JSON.stringify(locs) : '';
   }
 }
 

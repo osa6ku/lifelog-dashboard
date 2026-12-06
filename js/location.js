@@ -72,19 +72,31 @@ function buildInlineLocChipsHtml(rowNum) {
   return inlineDiaryLocations.map((l, idx) => {
     const coordTag = (l.lat !== null && l.lng !== null) ? ' title="座標あり"' : '';
     const hasCoord = l.lat !== null && l.lng !== null;
+    const tVal = normalizeLocationTimeStr(l.time);
+    const timeCtrl = `<input type="time" class="loc-time-input" value="${esc(tVal)}" onchange="updateInlineDiaryLocationTime(${r}, ${idx}, this.value)" onclick="event.stopPropagation()" aria-label="${esc(l.name)}の時刻" title="滞在・訪問時刻（任意）">${tVal ? `<button type="button" class="loc-time-clear-btn" onclick="event.stopPropagation(); updateInlineDiaryLocationTime(${r}, ${idx}, '')" title="時刻をクリア">🕒✕</button>` : ''}`;
     const osmBtn = hasCoord
       ? ''
       : `<button type="button" onclick="openOsmRegisterFromEditChip('inline', ${idx}, ${r})" title="この地点をOSMに登録・座標を設定">🌍</button>`;
     const leftBtn = (len > 1 && idx > 0) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, -1)" title="前へ">◀</button>` : '';
     const rightBtn = (len > 1 && idx < len - 1) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, 1)" title="後ろへ">▶</button>` : '';
-    return `<span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}"${coordTag}>${hasCoord ? '📍' : '🏷️'} ${esc(l.name)}${osmBtn}${leftBtn}${rightBtn}<button type="button" onclick="removeInlineDiaryLocation(${r}, ${idx})" title="削除">×</button></span>`;
+    return `<span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}"${coordTag}>${hasCoord ? '📍' : '🏷️'} ${esc(l.name)}${timeCtrl}${osmBtn}${leftBtn}${rightBtn}<button type="button" onclick="removeInlineDiaryLocation(${r}, ${idx})" title="削除">×</button></span>`;
   }).join('');
 }
 
+function updateInlineDiaryLocationTime(rowNum, idx, newTime) {
+  const loc = inlineDiaryLocations[Number(idx)];
+  if (!loc) return;
+  const norm = normalizeLocationTimeStr(newTime);
+  if (norm) loc.time = norm;
+  else delete loc.time;
+  renderInlineDiaryLocChips(rowNum);
+}
+
 function renderInlineDiaryLocChips(rowNum) {
-  const box = document.getElementById(`inline-loc-chips-diary-${Number(rowNum)}`);
-  if (!box) return;
-  box.innerHTML = buildInlineLocChipsHtml(rowNum);
+  const r = Number(rowNum);
+  const box = document.getElementById(`inline-loc-chips-diary-${r}`);
+  if (box) box.innerHTML = buildInlineLocChipsHtml(r);
+  if (typeof syncInlineTimelineDraftUi === 'function') syncInlineTimelineDraftUi(r);
 }
 
 function moveInlineDiaryLocation(rowNum, idx, delta) {
@@ -186,6 +198,7 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng, opts 
     const existing = inlineDiaryLocations[existingIdx];
     if (hasExplicit) {
       const nextLoc = { name, lat: Number(explicitLat), lng: Number(explicitLng) };
+      if (existing.time) nextLoc.time = existing.time;
       if (isSameLocationSpot(existing, nextLoc)) {
         if (statusEl) statusEl.textContent = `「${name}」は同じ座標で既に追加されています`;
         if (input) input.value = '';
@@ -212,7 +225,12 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng, opts 
     return;
   }
   const coords = resolveInlineLocationCoords(name, explicitLat, explicitLng);
+  const entryObj = typeof diaryData !== 'undefined' ? diaryData.find(d => Number(d.row) === r) : null;
+  const defaultTime = (opts && opts.time !== undefined)
+    ? normalizeLocationTimeStr(opts.time)
+    : resolveDefaultLocationTimeForDate(entryObj ? entryObj.date : '');
   const addedLoc = { name, lat: coords.lat, lng: coords.lng };
+  if (defaultTime) addedLoc.time = defaultTime;
   inlineDiaryLocations.push(addedLoc);
   if (hasValidCoords(addedLoc)) {
     inlineDiaryOrigCoords.set(name, { lat: addedLoc.lat, lng: addedLoc.lng });
@@ -673,18 +691,24 @@ function parseLocations(locStr) {
 
 function normalizeDiaryLocations(d) {
   const attachPreset = (loc) => {
-    if (loc.lat === null || loc.lng === null) {
-      const preset = resolveLocationPresetCoords(loc.name);
-      if (preset) return { name: loc.name, lat: preset.lat, lng: preset.lng };
+    const t = normalizeLocationTimeStr(loc.time);
+    const out = { name: loc.name, lat: loc.lat, lng: loc.lng };
+    if (t) out.time = t;
+    if (out.lat === null || out.lng === null) {
+      const preset = resolveLocationPresetCoords(out.name);
+      if (preset) {
+        out.lat = preset.lat;
+        out.lng = preset.lng;
+      }
     }
-    return loc;
+    return out;
   };
   if (d && Array.isArray(d.locations) && d.locations.length > 0) {
     return d.locations.map(x => {
       if (typeof x === 'string') return attachPreset({ name: x.trim(), lat: null, lng: null });
       const lat = (x && x.lat !== null && x.lat !== undefined && x.lat !== '' && !isNaN(Number(x.lat))) ? Number(x.lat) : null;
       const lng = (x && x.lng !== null && x.lng !== undefined && x.lng !== '' && !isNaN(Number(x.lng))) ? Number(x.lng) : null;
-      return attachPreset({ name: String((x && x.name) || '').trim(), lat, lng });
+      return attachPreset({ name: String((x && x.name) || '').trim(), lat, lng, time: x && x.time });
     }).filter(x => x.name);
   }
   return parseLocations(d && d.location).map(name => attachPreset({ name, lat: null, lng: null }));
@@ -693,21 +717,40 @@ function normalizeDiaryLocations(d) {
 
 function renderLocationChips() {
   const wrap = document.getElementById('d-loc-chips');
-  if (!diaryLocations.length) { wrap.innerHTML = ''; return; }
-  wrap.innerHTML = diaryLocations.map((loc, idx) => {
-    const hasCoord = loc.lat !== null && loc.lng !== null;
-    const coordTag = hasCoord
-      ? `<span style="font-size:10px;opacity:0.75;">(${loc.lat.toFixed(4)},${loc.lng.toFixed(4)})</span>`
-      : `<button type="button" onclick="openOsmRegisterFromEditChip('modal', ${idx})" title="この地点をOSMに登録・座標を設定">🌍</button><button type="button" onclick="searchCoordsForChip(${idx})" title="この場所の座標を検索して設定">🔍</button>`;
-    return `
-    <span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}">
-      <span>${hasCoord ? '📍' : '🏷️'} ${esc(loc.name)}</span>
-      ${coordTag}
-      ${idx > 0 ? `<button type="button" onclick="moveDiaryLocation(${idx}, -1)" title="前へ">↑</button>` : ''}
-      ${idx < diaryLocations.length - 1 ? `<button type="button" onclick="moveDiaryLocation(${idx}, 1)" title="後ろへ">↓</button>` : ''}
-      <button type="button" onclick="removeDiaryLocation(${idx})" title="削除">✕</button>
-    </span>`;
-  }).join('');
+  if (wrap) {
+    if (!diaryLocations.length) {
+      wrap.innerHTML = '';
+    } else {
+      wrap.innerHTML = diaryLocations.map((loc, idx) => {
+        const hasCoord = loc.lat !== null && loc.lng !== null;
+        const tVal = normalizeLocationTimeStr(loc.time);
+        const timeCtrl = `<input type="time" class="loc-time-input" value="${esc(tVal)}" onchange="updateDiaryLocationTime(${idx}, this.value)" aria-label="${esc(loc.name)}の時刻" title="滞在・訪問時刻（任意）">${tVal ? `<button type="button" class="loc-time-clear-btn" onclick="updateDiaryLocationTime(${idx}, '')" title="時刻をクリア">🕒✕</button>` : ''}`;
+        const coordTag = hasCoord
+          ? `<span style="font-size:10px;opacity:0.75;">(${loc.lat.toFixed(4)},${loc.lng.toFixed(4)})</span>`
+          : `<button type="button" onclick="openOsmRegisterFromEditChip('modal', ${idx})" title="この地点をOSMに登録・座標を設定">🌍</button><button type="button" onclick="searchCoordsForChip(${idx})" title="この場所の座標を検索して設定">🔍</button>`;
+        return `
+        <span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}">
+          <span>${hasCoord ? '📍' : '🏷️'} ${esc(loc.name)}</span>
+          ${timeCtrl}
+          ${coordTag}
+          ${idx > 0 ? `<button type="button" onclick="moveDiaryLocation(${idx}, -1)" title="前へ">↑</button>` : ''}
+          ${idx < diaryLocations.length - 1 ? `<button type="button" onclick="moveDiaryLocation(${idx}, 1)" title="後ろへ">↓</button>` : ''}
+          <button type="button" onclick="removeDiaryLocation(${idx})" title="削除">✕</button>
+        </span>`;
+      }).join('');
+    }
+  }
+  if (typeof syncModalTimelineDraftUi === 'function') syncModalTimelineDraftUi();
+}
+
+function updateDiaryLocationTime(idx, newTime) {
+  const loc = diaryLocations[Number(idx)];
+  if (!loc) return;
+  const norm = normalizeLocationTimeStr(newTime);
+  if (norm) loc.time = norm;
+  else delete loc.time;
+  renderLocationChips();
+  if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
 }
 
 function searchCoordsForChip(idx) {
@@ -718,6 +761,11 @@ function searchCoordsForChip(idx) {
 }
 
 function addDiaryLocation(item) {
+  const modalDate = typeof document !== 'undefined' ? (document.getElementById('d-date')?.value || '') : '';
+  const hasExplicitTime = item && typeof item === 'object' && item.time !== undefined;
+  const resolvedTime = hasExplicitTime
+    ? normalizeLocationTimeStr(item.time)
+    : resolveDefaultLocationTimeForDate(modalDate);
   const obj = typeof item === 'string'
     ? { name: item.trim(), lat: null, lng: null }
     : {
@@ -725,6 +773,7 @@ function addDiaryLocation(item) {
         lat: (item && item.lat !== null && item.lat !== undefined && item.lat !== '' && !isNaN(Number(item.lat))) ? Number(item.lat) : null,
         lng: (item && item.lng !== null && item.lng !== undefined && item.lng !== '' && !isNaN(Number(item.lng))) ? Number(item.lng) : null,
       };
+  if (resolvedTime) obj.time = resolvedTime;
   if (!obj.name) return;
   if (obj.lat === null || obj.lng === null) {
     const preset = resolveLocationPresetCoords(obj.name);
@@ -2249,5 +2298,144 @@ function onExpandedDiaryMapBackdropClick(event) {
   if (!event || !event.target || event.target.id !== 'modal-diary-map') return;
   closeExpandedDiaryMapModal();
 }
+
+// ============================================================
+// 3-75: 日記タイムライン下書き自動生成（純粋関数群）
+// ============================================================
+
+function parseValidLocationTimeMinutes(rawTime) {
+  const s = String(rawTime === null || rawTime === undefined ? '' : rawTime).trim();
+  const m = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return {
+    time: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+    minutes: hh * 60 + mm,
+  };
+}
+
+function normalizeLocationTimeStr(rawTime) {
+  const parsed = parseValidLocationTimeMinutes(rawTime);
+  return parsed ? parsed.time : '';
+}
+
+function normalizeTimelinePlaceName(name) {
+  return String(name || '').trim().replace(/\s+/g, ' ');
+}
+
+function formatMoveDurationJa(diffMinutes) {
+  const diff = Number(diffMinutes);
+  if (!isFinite(diff) || diff <= 0) return '';
+  if (diff < 60) return `${diff}分`;
+  const h = Math.floor(diff / 60);
+  const m = diff % 60;
+  return m > 0 ? `${h}時間${m}分` : `${h}時間`;
+}
+
+function resolveDefaultLocationTimeForDate(dateStr, nowDate) {
+  const target = String(dateStr || '').trim();
+  const today = typeof getLocalTodayIso === 'function'
+    ? getLocalTodayIso()
+    : `${(nowDate || new Date()).getFullYear()}-${String((nowDate || new Date()).getMonth() + 1).padStart(2, '0')}-${String((nowDate || new Date()).getDate()).padStart(2, '0')}`;
+  if (!target || target !== today) return '';
+  return typeof getLocalNowTimeHm === 'function' ? getLocalNowTimeHm(nowDate) : '';
+}
+
+function generateDiaryTimelineDraft(locations) {
+  const arr = Array.isArray(locations) ? locations : [];
+  const validLocs = arr
+    .map((loc, idx) => {
+      if (typeof loc === 'string') {
+        const name = String(loc).trim();
+        return name ? { name, time: '', idx } : null;
+      }
+      const name = String((loc && loc.name) || '').trim();
+      if (!name) return null;
+      return { name, time: loc && loc.time, idx };
+    })
+    .filter(Boolean);
+
+  if (validLocs.length === 0) {
+    return { text: '', hasLocations: false, timedCount: 0, untimedCount: 0 };
+  }
+
+  const timed = [];
+  const untimed = [];
+  validLocs.forEach(item => {
+    const parsed = parseValidLocationTimeMinutes(item.time);
+    const normName = normalizeTimelinePlaceName(item.name);
+    if (parsed) {
+      timed.push({
+        displayName: normName,
+        normName,
+        time: parsed.time,
+        minutes: parsed.minutes,
+        idx: item.idx,
+      });
+    } else {
+      untimed.push({ displayName: normName, idx: item.idx });
+    }
+  });
+
+  timed.sort((a, b) => (a.minutes - b.minutes) || (a.idx - b.idx));
+
+  // 時刻順で連続する同一地点（正規化名一致）を1つの滞在へ集約
+  const stays = [];
+  timed.forEach(pt => {
+    const prev = stays[stays.length - 1];
+    if (prev && prev.normName === pt.normName) {
+      prev.endTime = pt.time;
+      prev.endMin = pt.minutes;
+      prev.count++;
+    } else {
+      stays.push({
+        displayName: pt.displayName,
+        normName: pt.normName,
+        startTime: pt.time,
+        startMin: pt.minutes,
+        endTime: pt.time,
+        endMin: pt.minutes,
+        count: 1,
+      });
+    }
+  });
+
+  const lines = [];
+  for (let i = 0; i < stays.length; i++) {
+    const cur = stays[i];
+    if (i > 0) {
+      const prev = stays[i - 1];
+      const dur = formatMoveDurationJa(cur.startMin - prev.endMin);
+      lines.push(dur
+        ? `${prev.endTime} ${prev.displayName}から${cur.displayName}へ移動（${dur}）`
+        : `${prev.endTime} ${prev.displayName}から${cur.displayName}へ移動`);
+    }
+    if (cur.startTime === cur.endTime) {
+      lines.push(`${cur.startTime} ${cur.displayName}に滞在`);
+    } else {
+      lines.push(`${cur.startTime}〜${cur.endTime} ${cur.displayName}に滞在`);
+    }
+  }
+
+  untimed.forEach(u => {
+    lines.push(`・${u.displayName}（時刻なし）`);
+  });
+
+  return {
+    text: lines.join('\n'),
+    hasLocations: true,
+    timedCount: timed.length,
+    untimedCount: untimed.length,
+  };
+}
+
+function buildDiaryTimelineDraftText(locations) {
+  return generateDiaryTimelineDraft(locations).text;
+}
+
 
 
