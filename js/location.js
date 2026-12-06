@@ -1919,6 +1919,8 @@ const DIARY_MAP_OVERLAP_RADIUS_DEG = 0.00018;
 const DETAIL_MAP_TAP_MAX_MOVE_PX = 10;
 
 let detailDiaryMapInstance = null;
+let routeTimelineMapInstance = null;
+let routeTimelineMarkersByStep = new Map();
 let galleryDiaryMapInstance = null;
 let expandedDiaryMapInstance = null;
 let expandedDiaryMapMarkers = [];
@@ -1944,6 +1946,15 @@ function syncDetailMapModalOcclusion() {
   const galleryOpen = typeof isImageGalleryOpen === 'function' && isImageGalleryOpen();
   const expandedOpen = isExpandedDiaryMapOpen();
   const shouldOcclude = Boolean(galleryOpen || expandedOpen);
+  const routeWrap = document.getElementById('route-timeline-map-wrap');
+  if (routeWrap && routeWrap.classList && typeof routeWrap.classList.toggle === 'function') {
+    const routeWasOccluded = routeWrap.classList.contains('is-occluded-by-modal');
+    routeWrap.classList.toggle('is-occluded-by-modal', shouldOcclude);
+    if (routeWasOccluded && !shouldOcclude && routeTimelineMapInstance && !routeTimelineMapInstance._destroyed
+        && typeof routeTimelineMapInstance.invalidateSize === 'function') {
+      routeTimelineMapInstance.invalidateSize({ pan: false });
+    }
+  }
   if (wrap && wrap.classList && typeof wrap.classList.toggle === 'function') {
     const wasOccluded = wrap.classList.contains('is-occluded-by-modal');
     wrap.classList.toggle('is-occluded-by-modal', shouldOcclude);
@@ -2345,92 +2356,177 @@ function resolveDefaultLocationTimeForDate(dateStr, nowDate) {
   return typeof getLocalNowTimeHm === 'function' ? getLocalNowTimeHm(nowDate) : '';
 }
 
-function generateDiaryTimelineDraft(locations) {
+function hasTimelineCoords(loc) {
+  return Boolean(loc) && loc.lat !== null && loc.lat !== undefined && loc.lng !== null && loc.lng !== undefined
+    && loc.lat !== '' && loc.lng !== '' && isFinite(Number(loc.lat)) && isFinite(Number(loc.lng));
+}
+
+/**
+ * 3-76: 時刻昇順・連続滞在集約済みの構造化タイムラインモデルを返す純粋関数。
+ * steps: [{ kind:'stay'|'move', ... text }]、stays のみ step 番号（1..）を持つ。
+ * untimed: 時刻なし地点（step 番号は滞在の続き）。
+ */
+function buildDiaryTimelineModel(locations) {
   const arr = Array.isArray(locations) ? locations : [];
   const validLocs = arr
     .map((loc, idx) => {
       if (typeof loc === 'string') {
         const name = String(loc).trim();
-        return name ? { name, time: '', idx } : null;
+        return name ? { name, time: '', lat: null, lng: null, idx } : null;
       }
       const name = String((loc && loc.name) || '').trim();
       if (!name) return null;
-      return { name, time: loc && loc.time, idx };
+      return { name, time: loc && loc.time, lat: loc ? loc.lat : null, lng: loc ? loc.lng : null, idx };
     })
     .filter(Boolean);
 
-  if (validLocs.length === 0) {
-    return { text: '', hasLocations: false, timedCount: 0, untimedCount: 0 };
-  }
+  const model = { hasLocations: validLocs.length > 0, steps: [], stays: [], untimed: [], timedCount: 0, untimedCount: 0 };
+  if (!model.hasLocations) return model;
 
   const timed = [];
   const untimed = [];
   validLocs.forEach(item => {
     const parsed = parseValidLocationTimeMinutes(item.time);
     const normName = normalizeTimelinePlaceName(item.name);
+    const coord = hasTimelineCoords(item) ? { lat: Number(item.lat), lng: Number(item.lng) } : null;
     if (parsed) {
-      timed.push({
-        displayName: normName,
-        normName,
-        time: parsed.time,
-        minutes: parsed.minutes,
-        idx: item.idx,
-      });
+      timed.push({ displayName: normName, normName, time: parsed.time, minutes: parsed.minutes, idx: item.idx, coord });
     } else {
-      untimed.push({ displayName: normName, idx: item.idx });
+      untimed.push({ displayName: normName, idx: item.idx, coord });
     }
   });
-
   timed.sort((a, b) => (a.minutes - b.minutes) || (a.idx - b.idx));
 
-  // 時刻順で連続する同一地点（正規化名一致）を1つの滞在へ集約
   const stays = [];
   timed.forEach(pt => {
     const prev = stays[stays.length - 1];
     if (prev && prev.normName === pt.normName) {
       prev.endTime = pt.time;
       prev.endMin = pt.minutes;
-      prev.count++;
+      if (!prev.coord && pt.coord) prev.coord = pt.coord;
     } else {
       stays.push({
-        displayName: pt.displayName,
+        kind: 'stay',
+        name: pt.displayName,
         normName: pt.normName,
         startTime: pt.time,
         startMin: pt.minutes,
         endTime: pt.time,
         endMin: pt.minutes,
-        count: 1,
+        coord: pt.coord,
       });
     }
   });
 
-  const lines = [];
-  for (let i = 0; i < stays.length; i++) {
-    const cur = stays[i];
+  stays.forEach((cur, i) => {
+    cur.step = i + 1;
+    cur.hasCoord = Boolean(cur.coord);
+    cur.text = cur.startTime === cur.endTime
+      ? `${cur.startTime} ${cur.name}に滞在`
+      : `${cur.startTime}〜${cur.endTime} ${cur.name}に滞在`;
     if (i > 0) {
       const prev = stays[i - 1];
       const dur = formatMoveDurationJa(cur.startMin - prev.endMin);
-      lines.push(dur
-        ? `${prev.endTime} ${prev.displayName}から${cur.displayName}へ移動（${dur}）`
-        : `${prev.endTime} ${prev.displayName}から${cur.displayName}へ移動`);
+      model.steps.push({
+        kind: 'move',
+        time: prev.endTime,
+        fromName: prev.name,
+        toName: cur.name,
+        durationMin: Math.max(0, cur.startMin - prev.endMin),
+        durationLabel: dur,
+        text: dur
+          ? `${prev.endTime} ${prev.name}から${cur.name}へ移動（${dur}）`
+          : `${prev.endTime} ${prev.name}から${cur.name}へ移動`,
+      });
     }
-    if (cur.startTime === cur.endTime) {
-      lines.push(`${cur.startTime} ${cur.displayName}に滞在`);
-    } else {
-      lines.push(`${cur.startTime}〜${cur.endTime} ${cur.displayName}に滞在`);
-    }
-  }
-
-  untimed.forEach(u => {
-    lines.push(`・${u.displayName}（時刻なし）`);
+    model.steps.push(cur);
   });
+  model.stays = stays;
 
+  model.untimed = untimed.map((u, i) => ({
+    kind: 'untimed',
+    step: stays.length + i + 1,
+    name: u.displayName,
+    coord: u.coord,
+    hasCoord: Boolean(u.coord),
+    text: `・${u.displayName}（時刻なし）`,
+  }));
+  model.timedCount = timed.length;
+  model.untimedCount = untimed.length;
+  return model;
+}
+
+function generateDiaryTimelineDraft(locations) {
+  const model = buildDiaryTimelineModel(locations);
+  if (!model.hasLocations) {
+    return { text: '', hasLocations: false, timedCount: 0, untimedCount: 0 };
+  }
+  const lines = model.steps.map(s => s.text).concat(model.untimed.map(u => u.text));
   return {
     text: lines.join('\n'),
     hasLocations: true,
-    timedCount: timed.length,
-    untimedCount: untimed.length,
+    timedCount: model.timedCount,
+    untimedCount: model.untimedCount,
   };
+}
+
+/**
+ * 3-76: 写真（ts: epoch ms）を滞在の半開区間 [開始, 次の別地点の開始) へ紐づける純粋関数。
+ * 最終地点は開始〜23:59、最初の地点より前の写真・時刻なし写真は紐づけない。
+ * 返り値: Map<step, photo[]>
+ */
+function matchPhotosToTimelineStays(model, photos, opts = {}) {
+  const result = new Map();
+  const stays = model && Array.isArray(model.stays) ? model.stays : [];
+  if (stays.length === 0 || !Array.isArray(photos)) return result;
+  const dateStr = String(opts.dateStr || '').trim();
+  photos.forEach(photo => {
+    const tsNum = Number(photo && photo.ts);
+    if (!photo || !isFinite(tsNum) || tsNum <= 0) return;
+    const dt = new Date(tsNum);
+    if (isNaN(dt.getTime())) return;
+    if (dateStr) {
+      const ymd = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      if (ymd !== dateStr) return;
+    }
+    const minutes = dt.getHours() * 60 + dt.getMinutes();
+    for (let i = 0; i < stays.length; i++) {
+      const start = stays[i].startMin;
+      const end = i + 1 < stays.length ? stays[i + 1].startMin : 24 * 60;
+      if (minutes >= start && minutes < end) {
+        if (!result.has(stays[i].step)) result.set(stays[i].step, []);
+        result.get(stays[i].step).push(photo);
+        break;
+      }
+    }
+  });
+  return result;
+}
+
+/**
+ * 写真の撮影時刻取得（段階実装・案A）: entry.imageTimestamps[]（imageIds と同順）または entry.photos[{fileId, ts}] があれば採用。
+ */
+function getDiaryPhotoTimeInfos(entry) {
+  if (!entry) return [];
+  const ids = Array.isArray(entry.imageIds) ? entry.imageIds : [];
+  const urls = Array.isArray(entry.imageUrls) ? entry.imageUrls : [];
+  const stamps = Array.isArray(entry.imageTimestamps) ? entry.imageTimestamps : [];
+  const byPhotos = new Map();
+  if (Array.isArray(entry.photos)) {
+    entry.photos.forEach(p => { if (p && p.fileId) byPhotos.set(String(p.fileId), p.ts); });
+  }
+  const out = [];
+  ids.forEach((rawId, idx) => {
+    const fileId = String(rawId || '').trim();
+    if (!fileId) return;
+    const ts = byPhotos.has(fileId) ? byPhotos.get(fileId) : stamps[idx];
+    out.push({
+      fileId,
+      driveUrl: String(urls[idx] || '').trim() || `https://drive.google.com/file/d/${fileId}/view`,
+      ts: Number(ts) > 0 ? Number(ts) : null,
+    });
+  });
+  return out;
 }
 
 function buildDiaryTimelineDraftText(locations) {
@@ -2439,3 +2535,167 @@ function buildDiaryTimelineDraftText(locations) {
 
 
 
+
+
+// ============================================================
+// 3-76: 日記ルート・タイムライン表示（地図＋時刻順リスト＋写真サムネイル）
+// ============================================================
+
+function isRouteTimelineModalOpen() {
+  if (typeof document === 'undefined') return false;
+  const modal = document.getElementById('modal-diary-route-timeline');
+  return Boolean(modal && modal.classList && modal.classList.contains('open'));
+}
+
+function destroyRouteTimelineMap() {
+  routeTimelineMapInstance = destroyDiaryLeafletMap(routeTimelineMapInstance);
+  routeTimelineMarkersByStep = new Map();
+}
+
+function buildRouteTimelineListHtml(model, photoMap) {
+  const photosHtml = (step) => {
+    const list = photoMap.get(step) || [];
+    if (list.length === 0) return '';
+    return `<div class="route-tl-photos">${list.map(ph => {
+      const cached = typeof thumbMemCache !== 'undefined' ? thumbMemCache[ph.fileId] : '';
+      const src = cached || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+      return `<img class="thumb-img route-tl-thumb" data-file-id="${esc(ph.fileId)}" src="${src}" alt="写真" onclick="event.stopPropagation(); openRouteTimelinePhoto('${esc(ph.fileId)}', '${esc(ph.driveUrl)}')">`;
+    }).join('')}</div>`;
+  };
+  const rows = model.steps.map(st => {
+    if (st.kind === 'move') {
+      return `<div class="route-tl-row move"><span class="route-tl-move-mark">⇣</span><span class="route-tl-move-text">${esc(st.text)}</span></div>`;
+    }
+    const noCoord = st.hasCoord ? '' : '<span class="route-tl-nocoord">座標なし</span>';
+    return `<div class="route-tl-row stay" id="route-tl-row-${st.step}" data-step="${st.step}" onclick="focusRouteTimelineStep(${st.step})">
+      <span class="route-tl-num${st.hasCoord ? '' : ' no-pin'}">${st.step}</span>
+      <div class="route-tl-main"><div class="route-tl-text">${esc(st.text)}${noCoord}</div>${photosHtml(st.step)}</div>
+    </div>`;
+  });
+  model.untimed.forEach(u => {
+    rows.push(`<div class="route-tl-row stay untimed" id="route-tl-row-${u.step}" data-step="${u.step}" onclick="focusRouteTimelineStep(${u.step})">
+      <span class="route-tl-num${u.hasCoord ? '' : ' no-pin'}">${u.step}</span>
+      <div class="route-tl-main"><div class="route-tl-text">${esc(u.text)}${u.hasCoord ? '' : '<span class="route-tl-nocoord">座標なし</span>'}</div></div>
+    </div>`);
+  });
+  return rows.join('');
+}
+
+function buildRouteTimelineMapPoints(model) {
+  const pts = [];
+  model.stays.forEach(st => {
+    if (st.hasCoord) pts.push({ order: st.step, name: st.name, lat: st.coord.lat, lng: st.coord.lng });
+  });
+  model.untimed.forEach(u => {
+    if (u.hasCoord) pts.push({ order: u.step, name: u.name, lat: u.coord.lat, lng: u.coord.lng });
+  });
+  return pts;
+}
+
+function openRouteTimelineModal(row, id) {
+  const entry = Array.isArray(diaryData)
+    ? diaryData.find(d => (row && Number(d.row) === Number(row)) || (id && String(d.id) === String(id)))
+    : null;
+  if (!entry) return false;
+  const model = buildDiaryTimelineModel(normalizeDiaryLocations(entry));
+  if (!model.hasLocations) return false;
+
+  destroyRouteTimelineMap();
+  const photoMap = matchPhotosToTimelineStays(model, getDiaryPhotoTimeInfos(entry), { dateStr: entry.date });
+  const modal = document.getElementById('modal-diary-route-timeline');
+  const titleEl = document.getElementById('route-timeline-title');
+  const listEl = document.getElementById('route-timeline-list');
+  const canvasEl = document.getElementById('route-timeline-map-canvas');
+  const fallbackEl = document.getElementById('route-timeline-map-fallback');
+  const mapWrap = document.getElementById('route-timeline-map-wrap');
+
+  if (titleEl) titleEl.textContent = `🗺 ルート・タイムライン（${entry.title || entry.date || ''}）`;
+  if (listEl) listEl.innerHTML = buildRouteTimelineListHtml(model, photoMap);
+  const points = buildRouteTimelineMapPoints(model);
+  if (mapWrap && mapWrap.style) mapWrap.style.display = points.length > 0 ? 'block' : 'none';
+  if (modal && modal.classList) modal.classList.add('open');
+  syncDetailMapModalOcclusion();
+
+  if (points.length > 0) {
+    const mounted = mountDiaryLeafletMap(canvasEl, points, { interactive: true, fallbackEl });
+    routeTimelineMapInstance = mounted ? mounted.map : null;
+    if (mounted) {
+      mounted.markers.forEach(item => {
+        const step = item.point.order;
+        routeTimelineMarkersByStep.set(step, item);
+        if (item.marker && typeof item.marker.on === 'function') {
+          item.marker.on('click', () => highlightRouteTimelineRow(step, true));
+        }
+      });
+    }
+  }
+  if (listEl && typeof listEl.querySelectorAll === 'function' && typeof loadThumbIntoImg === 'function') {
+    listEl.querySelectorAll('img.route-tl-thumb[data-file-id]').forEach(img => {
+      if (typeof thumbMemCache !== 'undefined' && !thumbMemCache[img.dataset.fileId]) {
+        loadThumbIntoImg(img, img.dataset.fileId);
+      }
+    });
+  }
+  return true;
+}
+
+function highlightRouteTimelineRow(step, scrollIntoView) {
+  if (typeof document === 'undefined') return;
+  const listEl = document.getElementById('route-timeline-list');
+  if (listEl && typeof listEl.querySelectorAll === 'function') {
+    listEl.querySelectorAll('.route-tl-row.active').forEach(el => el.classList.remove('active'));
+  }
+  const row = document.getElementById(`route-tl-row-${step}`);
+  if (row && row.classList) {
+    row.classList.add('active');
+    if (scrollIntoView && typeof row.scrollIntoView === 'function') {
+      try { row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) { /* ignore */ }
+    }
+  }
+}
+
+function focusRouteTimelineStep(step) {
+  const n = Number(step);
+  highlightRouteTimelineRow(n, false);
+  routeTimelineMarkersByStep.forEach((item, key) => {
+    const el = item.marker && typeof item.marker.getElement === 'function' ? item.marker.getElement() : null;
+    const pin = el && typeof el.querySelector === 'function' ? el.querySelector('.diary-map-num-pin') : null;
+    if (pin && pin.classList) pin.classList.toggle('is-active', key === n);
+  });
+  const item = routeTimelineMarkersByStep.get(n);
+  if (!item || !routeTimelineMapInstance) return false;
+  if (typeof routeTimelineMapInstance.setView === 'function') {
+    routeTimelineMapInstance.setView([item.point.displayLat, item.point.displayLng], Math.max(DIARY_MAP_SINGLE_ZOOM, 16));
+  }
+  if (item.marker && typeof item.marker.openPopup === 'function') item.marker.openPopup();
+  return true;
+}
+
+function openRouteTimelinePhoto(fileId, driveUrl) {
+  if (!isRouteTimelineModalOpen()) return;
+  const entryRow = routeTimelineCurrentDiary.row;
+  const entryId = routeTimelineCurrentDiary.id;
+  if (typeof openDiaryImageGallery === 'function') {
+    openDiaryImageGallery(entryRow, entryId, -1, fileId, driveUrl);
+  }
+}
+
+function closeRouteTimelineModal() {
+  destroyRouteTimelineMap();
+  if (typeof document !== 'undefined') {
+    const modal = document.getElementById('modal-diary-route-timeline');
+    if (modal && modal.classList) modal.classList.remove('open');
+  }
+  syncDetailMapModalOcclusion();
+}
+
+function onRouteTimelineBackdropClick(event) {
+  if (!event || !event.target || event.target.id !== 'modal-diary-route-timeline') return;
+  closeRouteTimelineModal();
+}
+
+let routeTimelineCurrentDiary = { row: 0, id: '' };
+function openRouteTimelineByDiary(row, id) {
+  routeTimelineCurrentDiary = { row: Number(row || 0), id: String(id || '') };
+  return openRouteTimelineModal(row, id);
+}

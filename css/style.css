@@ -1111,3 +1111,50 @@
       flex-wrap: wrap;
       align-items: center;
     }
+
+
+    /* 3-76: ルート・タイムラインモーダル（z-index: 60 < #modal-image 65 < #modal-diary-map 85） */
+    #modal-diary-route-timeline { z-index: 60; }
+    .modal-route-timeline-sheet {
+      display: flex;
+      flex-direction: column;
+      height: min(92dvh, 760px);
+      max-height: 92dvh;
+      padding-bottom: 10px;
+    }
+    .route-timeline-map-wrap {
+      position: relative;
+      flex: 0 0 42%;
+      min-height: 160px;
+      border-radius: 8px;
+      overflow: hidden;
+      z-index: 0;
+      isolation: isolate;
+    }
+    .route-timeline-map-wrap.is-occluded-by-modal { visibility: hidden; pointer-events: none; }
+    .route-timeline-map-canvas { width: 100%; height: 100%; min-height: 160px; }
+    .route-timeline-list {
+      flex: 1 1 58%;
+      overflow-y: auto;
+      margin-top: 8px;
+      padding-right: 2px;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+    .route-tl-row { display: flex; gap: 8px; align-items: flex-start; padding: 8px 6px; border-radius: 8px; }
+    .route-tl-row.stay { cursor: pointer; border: 1px solid transparent; min-height: 44px; }
+    .route-tl-row.stay.active { background: #eff6ff; border-color: #60a5fa; }
+    .route-tl-row.move { color: #6b7280; font-size: 12px; padding: 2px 6px 2px 14px; }
+    .route-tl-num {
+      flex: 0 0 24px; width: 24px; height: 24px; border-radius: 50%;
+      background: #2563eb; color: #fff; font-size: 12px; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .route-tl-num.no-pin { background: #9ca3af; }
+    .route-tl-main { flex: 1; min-width: 0; }
+    .route-tl-text { font-size: 14px; line-height: 1.4; word-break: break-word; }
+    .route-tl-nocoord { margin-left: 6px; font-size: 11px; color: #92400e; background: #fef3c7; border-radius: 6px; padding: 0 5px; }
+    .route-tl-photos { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .route-tl-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; cursor: pointer; }
+    .diary-map-num-pin.is-active { background: #dc2626; transform: scale(1.25); }
+    .detail-route-head { margin: 8px 0 4px; }

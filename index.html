@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.53.0</title>
+  <title>ライフログ・ダッシュボード v1.54.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.53.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.54.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -492,6 +492,20 @@
       <div id="diary-map-modal-fallback" class="diary-map-fallback" style="display:none;"></div>
     </div>
     <div id="diary-map-modal-legend" class="diary-map-legend"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-diary-route-timeline" style="z-index:60;" onclick="onRouteTimelineBackdropClick(event)">
+  <div class="modal modal-route-timeline-sheet" onclick="event.stopPropagation()">
+    <div class="modal-title">
+      <span id="route-timeline-title">🗺 ルート・タイムライン</span>
+      <button type="button" class="btn-sm" onclick="event.stopPropagation(); closeRouteTimelineModal()">✕</button>
+    </div>
+    <div id="route-timeline-map-wrap" class="route-timeline-map-wrap">
+      <div id="route-timeline-map-canvas" class="route-timeline-map-canvas allow-x-scroll"></div>
+      <div id="route-timeline-map-fallback" class="diary-map-fallback" style="display:none;"></div>
+    </div>
+    <div id="route-timeline-list" class="route-timeline-list"></div>
   </div>
 </div>
 

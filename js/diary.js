@@ -519,6 +519,9 @@ function renderDiaryDetailView(d) {
         <button type="button" class="diary-detail-map-expand-btn" onclick="onDetailDiaryMapClick(event, ${rowNum}, '${esc(d.id)}')">🔍 地図を拡大</button>
       </div>`
     : '';
+  const routeBtnHtml = locs.length > 0
+    ? `<div class="detail-route-head"><button type="button" class="btn-sm primary" id="btn-route-timeline" onclick="event.stopPropagation(); openRouteTimelineByDiary(${rowNum}, '${esc(d.id)}')">🗺 ルート・タイムライン</button></div>`
+    : '';
   const mediaHtml = ids.length > 0
     ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openDiaryImageGallery(${rowNum}, '${esc(d.id || '')}', ${i}, '${esc(fid)}', '${esc(urls[i] || '')}')">`).join('')}</div>`
     : (urls.length > 0 ? `<div class="meta-row" style="margin-top:8px;">${urls.map((u, i) => `<a class="q-link" target="_blank" href="${esc(u)}">📷 写真${i + 1}</a>`).join('')}</div>` : '');
@@ -550,6 +553,7 @@ function renderDiaryDetailView(d) {
       ${d.title ? `<h2 class="detail-title">${esc(sanitizeDisplayText(d.title))}</h2>` : ''}
       ${locHtml}
       <div class="detail-body">${d.body ? renderRichText(d.body) : '<span style="color:#9ca3af;">（本文なし）</span>'}</div>
+      ${routeBtnHtml}
       ${detailMapHtml}
       ${mediaHtml}
       ${mealHtml}

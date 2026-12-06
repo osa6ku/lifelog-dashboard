@@ -673,6 +673,13 @@ function handleImageGalleryKeydown(e) {
   if (!e) return;
   const mapOpen = typeof isExpandedDiaryMapOpen === 'function' && isExpandedDiaryMapOpen();
   const galleryOpen = isImageGalleryOpen();
+  const routeOpen = typeof isRouteTimelineModalOpen === 'function' && isRouteTimelineModalOpen();
+  if (!mapOpen && !galleryOpen && routeOpen && e.key === 'Escape') {
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    closeRouteTimelineModal();
+    return;
+  }
   if (!mapOpen && !galleryOpen) return;
   const active = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : null;
   if (isEditableFocusTarget(e.target) || isEditableFocusTarget(active)) return;
@@ -813,6 +820,7 @@ function closeModals(force = false) {
   imageGalleryState.renderSeq++;
   if (typeof destroyGalleryDiaryMap === 'function') destroyGalleryDiaryMap();
   if (typeof destroyExpandedDiaryMap === 'function') destroyExpandedDiaryMap();
+  if (typeof destroyRouteTimelineMap === 'function') destroyRouteTimelineMap();
   if (!force && typeof clearPendingOsmQueueItems === 'function') {
     clearPendingOsmQueueItems();
   }
@@ -899,7 +907,7 @@ function isTopLevelDetailViewForKeyNav() {
       return false;
     }
     const modalIds = [
-      'modal-image', 'modal-diary-map', 'modal-conflict',
+      'modal-image', 'modal-diary-map', 'modal-diary-route-timeline', 'modal-conflict',
       'modal-diary', 'modal-watch', 'modal-wiki-candidates',
       'modal-cross-search', 'modal-changelog', 'modal-osm-register', 'modal-watch-tags',
     ];
