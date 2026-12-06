@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.49.0</title>
+  <title>ライフログ・ダッシュボード v1.50.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.49.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.50.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -449,18 +449,37 @@
 <div class="modal-backdrop" id="modal-image" onclick="onImageModalBackdropClick(event)">
   <div class="modal modal-image-sheet" onclick="event.stopPropagation()">
     <div class="modal-title">
-      <span class="lightbox-title-group"><span>📷 写真プレビュー</span><span id="preview-counter" class="lightbox-counter" style="display:none;"></span></span>
+      <span class="lightbox-title-group"><span id="preview-modal-heading">📷 写真プレビュー</span><span id="preview-counter" class="lightbox-counter" style="display:none;"></span></span>
       <button type="button" class="btn-sm" onclick="event.stopPropagation(); closeImagePreviewModal()">✕</button>
     </div>
     <div id="preview-stage" class="lightbox-stage">
       <button type="button" id="btn-preview-prev" class="lightbox-nav-btn prev" aria-label="前へ" style="display:none;" onclick="event.stopPropagation(); stepImageGallery(-1)">‹</button>
       <img id="preview-img" class="lightbox-img" src="" alt="プレビュー">
+      <div id="preview-map-wrap" class="lightbox-map-wrap" style="display:none;" onclick="onGalleryMapSlideTap(event)">
+        <div id="preview-map-canvas" class="lightbox-map-canvas"></div>
+        <div id="preview-map-fallback" class="diary-map-fallback" style="display:none;"></div>
+        <button type="button" id="btn-preview-map-open" class="lightbox-map-open-btn" onclick="event.stopPropagation(); openExpandedMapFromGallery()">🗺️ 地図を操作する</button>
+      </div>
       <div id="preview-loading" class="lightbox-loading" style="display:none;">読み込み中...</div>
       <button type="button" id="btn-preview-next" class="lightbox-nav-btn next" aria-label="次へ" style="display:none;" onclick="event.stopPropagation(); stepImageGallery(1)">›</button>
     </div>
-    <div style="margin-top:12px;">
+    <div id="preview-drive-wrap" style="margin-top:12px;">
       <a id="preview-drive-link" class="btn-big btn-watch" style="text-decoration:none;" target="_blank" href="#">Googleドライブで元画像を開く</a>
     </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-diary-map" style="z-index:85;" onclick="onExpandedDiaryMapBackdropClick(event)">
+  <div class="modal modal-diary-map-sheet" onclick="event.stopPropagation()">
+    <div class="modal-title">
+      <span id="diary-map-modal-title">🗺️ 位置情報マップ</span>
+      <button type="button" class="btn-sm" onclick="event.stopPropagation(); closeExpandedDiaryMapModal()">✕</button>
+    </div>
+    <div id="diary-map-modal-wrap" class="diary-map-expanded-wrap">
+      <div id="diary-map-modal-canvas" class="diary-map-expanded-canvas allow-x-scroll"></div>
+      <div id="diary-map-modal-fallback" class="diary-map-fallback" style="display:none;"></div>
+    </div>
+    <div id="diary-map-modal-legend" class="diary-map-legend"></div>
   </div>
 </div>
 

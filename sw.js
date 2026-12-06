@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifelog-dashboard-v1.49.0';
+const CACHE_NAME = 'lifelog-dashboard-v1.50.0';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -42,7 +42,7 @@ self.addEventListener('message', event => {
 
 self.addEventListener('fetch', event => {
   const url = event.request.url;
-  if (url.includes('script.google.com') || url.includes('version.json')) {
+  if (url.includes('script.google.com') || url.includes('version.json') || url.includes('tile.openstreetmap.org')) {
     return;
   }
   event.respondWith(

@@ -326,7 +326,7 @@ function onDiaryCardTap(row, id, event) {
 }
 
 function onDetailContentTap(type, row, id, event) {
-  if (event && event.target && event.target.closest('a, button, select, input, textarea, img, .meal-badge')) return;
+  if (event && event.target && event.target.closest('a, button, select, input, textarea, img, .meal-badge, .diary-detail-map-wrap')) return;
   if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
     const sel = String(window.getSelection() || '').trim();
     if (sel.length > 0) return;
@@ -355,6 +355,7 @@ function renderDiaryLocationBadgeHtml(loc, opts = {}) {
 function renderDiaryDetailView(d) {
   const detailEl = document.getElementById('diary-detail-view');
   if (!detailEl || !d) return;
+  if (typeof destroyDetailDiaryMap === 'function') destroyDetailDiaryMap();
   const placeholder = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const ids = d.imageIds || [];
   const urls = d.imageUrls || [];
@@ -370,8 +371,17 @@ function renderDiaryDetailView(d) {
   const locHtml = locs.length > 0
     ? `<div class="meta-row">${locs.map(l => renderDiaryLocationBadgeHtml(l, { compact: false, diaryId: d.id, diaryDate: d.date, diaryRow: d.row })).join('')}${mapLinkHtml}</div>`
     : '';
+  const rowNum = Number(d.row || 0);
+  const mappableLocs = typeof extractMappableDiaryLocations === 'function' ? extractMappableDiaryLocations(d) : coordLocs;
+  const detailMapHtml = mappableLocs.length > 0
+    ? `<div class="diary-detail-map-wrap" id="diary-detail-map-wrap" onclick="event.stopPropagation(); openExpandedDiaryMapByDiary(${rowNum}, '${esc(d.id)}')">
+        <div id="diary-detail-map-canvas" class="diary-detail-map-canvas"></div>
+        <div id="diary-detail-map-fallback" class="diary-map-fallback" style="display:none;"></div>
+        <button type="button" class="diary-detail-map-expand-btn" onclick="event.stopPropagation(); openExpandedDiaryMapByDiary(${rowNum}, '${esc(d.id)}')">🔍 地図を拡大</button>
+      </div>`
+    : '';
   const mediaHtml = ids.length > 0
-    ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openDiaryImageGallery(${Number(d.row || 0)}, '${esc(d.id || '')}', ${i}, '${esc(fid)}', '${esc(urls[i] || '')}')">`).join('')}</div>`
+    ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openDiaryImageGallery(${rowNum}, '${esc(d.id || '')}', ${i}, '${esc(fid)}', '${esc(urls[i] || '')}')">`).join('')}</div>`
     : (urls.length > 0 ? `<div class="meta-row" style="margin-top:8px;">${urls.map((u, i) => `<a class="q-link" target="_blank" href="${esc(u)}">📷 写真${i + 1}</a>`).join('')}</div>` : '');
 
   const dayMeals = mealData.filter(m => m.date === d.date).sort((a, b) => (MEAL_ORDER[a.mealType] || 9) - (MEAL_ORDER[b.mealType] || 9));
@@ -387,7 +397,6 @@ function renderDiaryDetailView(d) {
     }
   }
   const timeLabel = d.time ? ` ${d.time}` : '';
-  const rowNum = Number(d.row || 0);
   detailEl.innerHTML = `
     <div class="detail-topbar">
       <button type="button" class="btn-sm" onclick="closeDiaryDetailView()">← 一覧に戻る</button>
@@ -397,11 +406,19 @@ function renderDiaryDetailView(d) {
       <div class="card-date">${esc(formatDiaryDateLabel(d.date, d.weekday))}${esc(timeLabel)}</div>
       ${d.title ? `<h2 class="detail-title">${esc(sanitizeDisplayText(d.title))}</h2>` : ''}
       ${locHtml}
-      ${mediaHtml}
       <div class="detail-body">${d.body ? renderRichText(d.body) : '<span style="color:#9ca3af;">（本文なし）</span>'}</div>
+      ${detailMapHtml}
+      ${mediaHtml}
       ${mealHtml}
       <div class="detail-hint">本文をタップすると編集画面が開きます</div>
     </article>`;
+  if (mappableLocs.length > 0 && typeof renderDetailDiaryMap === 'function') {
+    renderDetailDiaryMap(
+      document.getElementById('diary-detail-map-canvas'),
+      document.getElementById('diary-detail-map-fallback'),
+      d
+    );
+  }
   ensureThumbObserver();
   if (typeof detailEl.querySelectorAll === 'function') {
     detailEl.querySelectorAll('img.thumb-img[data-file-id]').forEach(img => {
@@ -428,6 +445,7 @@ function openDiaryDetailView(row, id, opts = {}) {
 }
 
 function closeDiaryDetailView(restoreScroll = true) {
+  if (typeof destroyDetailDiaryMap === 'function') destroyDetailDiaryMap();
   const savedY = activeDetailView && activeDetailView.type === 'diary' ? Number(activeDetailView.scrollY || 0) : 0;
   if (activeDetailView && activeDetailView.type === 'diary') activeDetailView = null;
   const listWrap = document.getElementById('diary-list-wrap');

@@ -1861,4 +1861,296 @@ async function confirmOsmRegisterModal() {
   returnFocusToDiaryBody(ctx.mode === 'inline' ? 'inline' : 'modal', ctx.rowNum);
 }
 
+// ============================================================
+// 3-72: 日記位置情報のオンデマンド地図描画（詳細埋め込み・ギャラリー枠・拡大地図）
+// ============================================================
+const DIARY_MAP_SINGLE_ZOOM = 15;
+const DIARY_MAP_FIT_MAX_ZOOM = 17;
+const DIARY_MAP_OVERLAP_RADIUS_DEG = 0.00018;
+
+let detailDiaryMapInstance = null;
+let galleryDiaryMapInstance = null;
+let expandedDiaryMapInstance = null;
+let expandedDiaryMapMarkers = [];
+
+function extractMappableDiaryLocations(entry) {
+  if (!entry) return [];
+  const locs = normalizeDiaryLocations(entry);
+  const out = [];
+  locs.forEach((loc) => {
+    if (!hasValidCoords(loc)) return;
+    out.push({
+      order: out.length + 1,
+      name: String(loc.name || '').trim(),
+      lat: Number(loc.lat),
+      lng: Number(loc.lng),
+    });
+  });
+  return out;
+}
+
+function resolveOverlappingMapPoints(points) {
+  const list = Array.isArray(points) ? points : [];
+  const groups = new Map();
+  list.forEach((pt, idx) => {
+    const key = `${Number(pt.lat).toFixed(5)},${Number(pt.lng).toFixed(5)}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(idx);
+  });
+  return list.map((pt, idx) => {
+    const key = `${Number(pt.lat).toFixed(5)},${Number(pt.lng).toFixed(5)}`;
+    const group = groups.get(key) || [idx];
+    if (group.length <= 1) {
+      return {
+        ...pt,
+        displayLat: Number(pt.lat),
+        displayLng: Number(pt.lng),
+        overlapCount: 1,
+      };
+    }
+    const posInGroup = group.indexOf(idx);
+    const angle = (2 * Math.PI * posInGroup) / group.length;
+    const dLat = Math.cos(angle) * DIARY_MAP_OVERLAP_RADIUS_DEG;
+    const dLng = Math.sin(angle) * DIARY_MAP_OVERLAP_RADIUS_DEG;
+    return {
+      ...pt,
+      displayLat: Number(pt.lat) + dLat,
+      displayLng: Number(pt.lng) + dLng,
+      overlapCount: group.length,
+    };
+  });
+}
+
+function destroyDiaryLeafletMap(mapInstance) {
+  if (!mapInstance) return null;
+  mapInstance._destroyed = true;
+  if (typeof mapInstance.remove === 'function') {
+    try { mapInstance.remove(); } catch (_) {}
+  }
+  return null;
+}
+
+function destroyDetailDiaryMap() {
+  detailDiaryMapInstance = destroyDiaryLeafletMap(detailDiaryMapInstance);
+}
+
+function destroyGalleryDiaryMap() {
+  galleryDiaryMapInstance = destroyDiaryLeafletMap(galleryDiaryMapInstance);
+}
+
+function destroyExpandedDiaryMap() {
+  expandedDiaryMapInstance = destroyDiaryLeafletMap(expandedDiaryMapInstance);
+  expandedDiaryMapMarkers = [];
+}
+
+function mountDiaryLeafletMap(containerEl, points, opts = {}) {
+  const validPoints = Array.isArray(points) ? points.filter(p => hasValidCoords(p)) : [];
+  const fallbackEl = opts.fallbackEl || null;
+  const interactive = Boolean(opts.interactive);
+  const Leaflet = typeof window !== 'undefined' ? window.L : null;
+
+  if (!containerEl || validPoints.length === 0) return null;
+  if (!Leaflet || typeof Leaflet.map !== 'function') {
+    if (fallbackEl) {
+      fallbackEl.textContent = '🗺️ 地図を読み込めませんでした（オフラインまたは地図モジュール未読込）';
+      fallbackEl.style.display = 'flex';
+    }
+    return null;
+  }
+
+  if (fallbackEl) {
+    fallbackEl.style.display = 'none';
+    fallbackEl.textContent = '';
+  }
+
+  const mapOptions = interactive
+    ? {
+        dragging: true,
+        scrollWheelZoom: true,
+        doubleClickZoom: true,
+        touchZoom: true,
+        boxZoom: true,
+        keyboard: true,
+        zoomControl: true,
+        attributionControl: true,
+      }
+    : {
+        dragging: false,
+        scrollWheelZoom: false,
+        doubleClickZoom: false,
+        touchZoom: false,
+        boxZoom: false,
+        keyboard: false,
+        tap: false,
+        zoomControl: false,
+        attributionControl: true,
+      };
+
+  const map = Leaflet.map(containerEl, mapOptions);
+  const tileLayer = Leaflet.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors',
+  });
+
+  let tileLoadedCount = 0;
+  if (tileLayer && typeof tileLayer.on === 'function') {
+    tileLayer.on('tileload', () => {
+      tileLoadedCount++;
+      if (fallbackEl && !map._destroyed) {
+        fallbackEl.style.display = 'none';
+      }
+      if (typeof opts.onTileLoad === 'function') opts.onTileLoad();
+    });
+    tileLayer.on('tileerror', () => {
+      if (tileLoadedCount === 0 && fallbackEl && !map._destroyed) {
+        fallbackEl.textContent = '🗺️ オフラインまたは通信エラーのため地図タイルを表示できません';
+        fallbackEl.style.display = 'flex';
+      }
+      if (typeof opts.onTileError === 'function') opts.onTileError();
+    });
+  }
+  if (tileLayer && typeof tileLayer.addTo === 'function') {
+    tileLayer.addTo(map);
+  }
+
+  const resolved = resolveOverlappingMapPoints(validPoints);
+  const markers = [];
+  resolved.forEach((pt, idx) => {
+    const orderNum = pt.order || (idx + 1);
+    const icon = Leaflet.divIcon({
+      className: 'diary-map-pin-icon',
+      html: `<div class="diary-map-num-pin">${orderNum}</div>`,
+      iconSize: [26, 26],
+      iconAnchor: [13, 13],
+    });
+    const marker = Leaflet.marker([pt.displayLat, pt.displayLng], {
+      icon,
+      interactive,
+      keyboard: interactive,
+    });
+    if (interactive && marker && typeof marker.bindPopup === 'function') {
+      marker.bindPopup(`<strong>${orderNum}. ${esc(pt.name)}</strong>`);
+    }
+    if (marker && typeof marker.addTo === 'function') {
+      marker.addTo(map);
+    }
+    markers.push({ marker, point: pt });
+  });
+
+  if (resolved.length === 1) {
+    map.setView([resolved[0].displayLat, resolved[0].displayLng], DIARY_MAP_SINGLE_ZOOM);
+  } else {
+    const latLngs = resolved.map(pt => [pt.displayLat, pt.displayLng]);
+    if (typeof Leaflet.polyline === 'function') {
+      Leaflet.polyline(latLngs, {
+        color: '#2563eb',
+        weight: 2.5,
+        opacity: 0.75,
+        dashArray: '6 6',
+      }).addTo(map);
+    }
+    if (typeof map.fitBounds === 'function') {
+      const bounds = typeof Leaflet.latLngBounds === 'function' ? Leaflet.latLngBounds(latLngs) : latLngs;
+      map.fitBounds(bounds, { padding: [28, 28], maxZoom: DIARY_MAP_FIT_MAX_ZOOM });
+    }
+  }
+
+  if (typeof setTimeout === 'function') {
+    setTimeout(() => {
+      if (map && !map._destroyed && typeof map.invalidateSize === 'function') {
+        map.invalidateSize();
+      }
+    }, 60);
+  }
+
+  return { map, markers, points: resolved };
+}
+
+function renderDetailDiaryMap(containerEl, fallbackEl, entry) {
+  destroyDetailDiaryMap();
+  const points = extractMappableDiaryLocations(entry);
+  if (points.length === 0 || !containerEl) return null;
+  const mounted = mountDiaryLeafletMap(containerEl, points, {
+    interactive: false,
+    fallbackEl,
+  });
+  detailDiaryMapInstance = mounted ? mounted.map : null;
+  return detailDiaryMapInstance;
+}
+
+function isExpandedDiaryMapOpen() {
+  if (typeof document === 'undefined') return false;
+  const modal = document.getElementById('modal-diary-map');
+  return Boolean(modal && modal.classList && modal.classList.contains('open'));
+}
+
+function openExpandedDiaryMapModal({ title, points }) {
+  const validPoints = Array.isArray(points) ? points.filter(p => hasValidCoords(p)) : [];
+  if (validPoints.length === 0) return false;
+
+  destroyExpandedDiaryMap();
+  const modal = document.getElementById('modal-diary-map');
+  const titleEl = document.getElementById('diary-map-modal-title');
+  const canvasEl = document.getElementById('diary-map-modal-canvas');
+  const fallbackEl = document.getElementById('diary-map-modal-fallback');
+  const legendEl = document.getElementById('diary-map-modal-legend');
+
+  if (titleEl) {
+    titleEl.textContent = title ? `🗺️ ${title}（${validPoints.length}地点）` : `🗺️ 位置情報マップ（${validPoints.length}地点）`;
+  }
+  if (legendEl) {
+    legendEl.innerHTML = validPoints.map((pt, idx) => `
+      <button type="button" class="diary-map-legend-item" onclick="focusExpandedDiaryMapPin(${idx})">
+        <span class="diary-map-legend-num">${pt.order || (idx + 1)}</span>
+        <span>${esc(pt.name)}</span>
+      </button>
+    `).join('');
+  }
+  if (modal && modal.classList) {
+    modal.classList.add('open');
+  }
+  const mounted = mountDiaryLeafletMap(canvasEl, validPoints, {
+    interactive: true,
+    fallbackEl,
+  });
+  expandedDiaryMapInstance = mounted ? mounted.map : null;
+  expandedDiaryMapMarkers = mounted ? mounted.markers : [];
+  return true;
+}
+
+function openExpandedDiaryMapByDiary(row, id) {
+  const entry = Array.isArray(diaryData)
+    ? diaryData.find(d => (row && Number(d.row) === Number(row)) || (id && String(d.id) === String(id)))
+    : null;
+  if (!entry) return false;
+  const points = extractMappableDiaryLocations(entry);
+  if (points.length === 0) return false;
+  return openExpandedDiaryMapModal({
+    title: entry.title || entry.date || '位置情報マップ',
+    points,
+  });
+}
+
+function focusExpandedDiaryMapPin(idx) {
+  const item = expandedDiaryMapMarkers[Number(idx)];
+  if (!item || !expandedDiaryMapInstance) return;
+  if (typeof expandedDiaryMapInstance.setView === 'function') {
+    expandedDiaryMapInstance.setView([item.point.displayLat, item.point.displayLng], Math.max(DIARY_MAP_SINGLE_ZOOM, 16));
+  }
+  if (item.marker && typeof item.marker.openPopup === 'function') {
+    item.marker.openPopup();
+  }
+}
+
+function closeExpandedDiaryMapModal() {
+  destroyExpandedDiaryMap();
+  const modal = document.getElementById('modal-diary-map');
+  if (modal && modal.classList) modal.classList.remove('open');
+}
+
+function onExpandedDiaryMapBackdropClick(event) {
+  if (!event || !event.target || event.target.id !== 'modal-diary-map') return;
+  closeExpandedDiaryMapModal();
+}
+
 

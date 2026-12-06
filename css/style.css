@@ -238,6 +238,72 @@
       background: rgba(17, 24, 39, 0.78); color: #f9fafb;
       font-size: 12px; font-weight: 600; pointer-events: none;
     }
+    /* 3-72: 日記詳細埋め込み地図・ギャラリー地図枠・拡大地図モーダル */
+    .diary-detail-map-wrap {
+      position: relative; width: 100%; height: 200px; margin-top: 12px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: #f3f4f6; overflow: hidden; cursor: pointer;
+      touch-action: pan-y;
+    }
+    .diary-detail-map-canvas {
+      width: 100%; height: 100%; z-index: 1; pointer-events: none;
+    }
+    .diary-detail-map-expand-btn,
+    .lightbox-map-open-btn {
+      position: absolute; right: 10px; bottom: 26px; z-index: 410;
+      padding: 6px 12px; border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.7);
+      background: rgba(17, 24, 39, 0.78); color: #ffffff;
+      font-size: 12px; font-weight: 700; cursor: pointer;
+      min-height: 36px; touch-action: manipulation;
+    }
+    .lightbox-map-wrap {
+      position: relative; width: 100%; height: 320px; max-height: 62dvh;
+      background: #f3f4f6; overflow: hidden; cursor: pointer;
+      touch-action: pan-y;
+    }
+    .lightbox-map-canvas {
+      width: 100%; height: 100%; z-index: 1; pointer-events: none;
+    }
+    .diary-map-fallback {
+      position: absolute; inset: 0; z-index: 420;
+      display: flex; align-items: center; justify-content: center; text-align: center;
+      padding: 16px; background: rgba(243, 244, 246, 0.94); color: var(--muted);
+      font-size: 12.5px; font-weight: 600; line-height: 1.5;
+    }
+    .modal-diary-map-sheet {
+      max-height: 92vh; max-height: 92dvh;
+    }
+    .diary-map-expanded-wrap {
+      position: relative; width: 100%; height: 58vh; height: 58dvh; min-height: 280px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: #f3f4f6; overflow: hidden;
+    }
+    .diary-map-expanded-canvas {
+      width: 100%; height: 100%; z-index: 1; touch-action: none;
+    }
+    .diary-map-legend {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+      max-height: 120px; overflow-y: auto;
+    }
+    .diary-map-legend-item {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 999px;
+      border: 1px solid #bfdbfe; background: #eff6ff; color: #1e40af;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .diary-map-legend-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 18px; height: 18px; border-radius: 50%;
+      background: #1d4ed8; color: #ffffff; font-size: 11px; font-weight: 700;
+    }
+    .diary-map-num-pin {
+      width: 26px; height: 26px; border-radius: 50%;
+      background: #1d4ed8; color: #ffffff; border: 2px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 800; line-height: 1;
+    }
     .loc-row { display: flex; gap: 5px; align-items: center; }
     .loc-row input { flex: 1; min-width: 0; }
     .btn-loc-history {

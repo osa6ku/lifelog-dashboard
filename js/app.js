@@ -34,7 +34,7 @@ const SWIPE_EDGE_GUARD_PX = 28;
 
 function isSwipeGuardExcludedTarget(target) {
   if (!target || typeof target.closest !== 'function') return false;
-  return Boolean(target.closest('input, textarea, select, [contenteditable="true"], .allow-x-scroll, .bottom-nav, #modal-image.open'));
+  return Boolean(target.closest('input, textarea, select, [contenteditable="true"], .allow-x-scroll, .bottom-nav, #modal-image.open, #modal-diary-map.open'));
 }
 
 function isSwipeEdgeStart(clientX, innerWidth, isExcluded) {
@@ -103,6 +103,7 @@ function installNavigationSwipeGuard() {
   document.addEventListener('touchmove', (e) => {
     if (!e.touches || e.touches.length !== 1) return;
     if (typeof isImageGalleryOpen === 'function' && isImageGalleryOpen()) return;
+    if (typeof isExpandedDiaryMapOpen === 'function' && isExpandedDiaryMapOpen()) return;
     const t = e.touches[0];
     const innerWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
     const shouldBlock = shouldPreventSwipeGesture({
@@ -393,6 +394,18 @@ function buildDiaryGalleryItems(entry) {
       alt: `写真${idx + 1}`,
     });
   });
+  const mapPoints = typeof extractMappableDiaryLocations === 'function'
+    ? extractMappableDiaryLocations(entry)
+    : [];
+  if (mapPoints.length > 0) {
+    out.push({
+      type: 'map',
+      diaryRow: Number(entry.row || 0),
+      diaryId: String(entry.id || ''),
+      diaryTitle: String(entry.title || entry.date || ''),
+      points: mapPoints,
+    });
+  }
   return out;
 }
 
@@ -466,6 +479,7 @@ function updateImageGalleryNavUi() {
 async function renderImageGallerySlide(targetIndex) {
   const items = imageGalleryState.items || [];
   if (items.length === 0) return;
+  if (typeof destroyGalleryDiaryMap === 'function') destroyGalleryDiaryMap();
   const idx = Math.max(0, Math.min(items.length - 1, Number(targetIndex) || 0));
   imageGalleryState.index = idx;
   const seq = ++imageGalleryState.renderSeq;
@@ -473,9 +487,37 @@ async function renderImageGallerySlide(targetIndex) {
 
   updateImageGalleryNavUi();
 
+  const headingEl = document.getElementById('preview-modal-heading');
   const preview = document.getElementById('preview-img');
+  const mapWrap = document.getElementById('preview-map-wrap');
+  const mapCanvas = document.getElementById('preview-map-canvas');
+  const mapFallback = document.getElementById('preview-map-fallback');
+  const linkWrap = document.getElementById('preview-drive-wrap');
   const linkEl = document.getElementById('preview-drive-link');
   const loadingEl = document.getElementById('preview-loading');
+
+  if (item.type === 'map') {
+    if (headingEl) headingEl.textContent = '🗺️ 位置情報マップ';
+    if (preview && preview.style) preview.style.display = 'none';
+    if (loadingEl && loadingEl.style) loadingEl.style.display = 'none';
+    if (linkWrap && linkWrap.style) linkWrap.style.display = 'none';
+    if (mapWrap && mapWrap.style) mapWrap.style.display = 'block';
+    if (typeof mountDiaryLeafletMap === 'function') {
+      const mounted = mountDiaryLeafletMap(mapCanvas, item.points, {
+        interactive: false,
+        fallbackEl: mapFallback,
+      });
+      galleryDiaryMapInstance = mounted ? mounted.map : null;
+    }
+    preloadAdjacentGallerySlides(idx);
+    return;
+  }
+
+  if (headingEl) headingEl.textContent = '📷 写真プレビュー';
+  if (mapWrap && mapWrap.style) mapWrap.style.display = 'none';
+  if (preview && preview.style) preview.style.display = 'block';
+  if (linkWrap && linkWrap.style) linkWrap.style.display = 'block';
+
   if (item.type === 'photo') {
     const fid = item.fileId;
     if (linkEl) {
@@ -501,6 +543,24 @@ async function renderImageGallerySlide(targetIndex) {
     }
   }
   preloadAdjacentGallerySlides(idx);
+}
+
+function openExpandedMapFromGallery() {
+  const item = (imageGalleryState.items || [])[imageGalleryState.index];
+  if (!item || item.type !== 'map') return false;
+  if (typeof openExpandedDiaryMapModal === 'function') {
+    return openExpandedDiaryMapModal({
+      title: item.diaryTitle || '位置情報マップ',
+      points: item.points,
+    });
+  }
+  return false;
+}
+
+function onGalleryMapSlideTap(event) {
+  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+  if (Date.now() < imageGalleryState.suppressBackdropClickUntil) return;
+  openExpandedMapFromGallery();
 }
 
 function stepImageGallery(delta) {
@@ -553,6 +613,7 @@ async function openImagePreview(fid, driveUrl, opts = {}) {
 
 function closeImagePreviewModal() {
   imageGalleryState.renderSeq++;
+  if (typeof destroyGalleryDiaryMap === 'function') destroyGalleryDiaryMap();
   const modal = document.getElementById('modal-image');
   if (modal && modal.classList) modal.classList.remove('open');
   const loadingEl = document.getElementById('preview-loading');
@@ -590,16 +651,24 @@ function isEditableFocusTarget(target) {
 }
 
 function handleImageGalleryKeydown(e) {
-  if (!e || !isImageGalleryOpen()) return;
+  if (!e) return;
+  const mapOpen = typeof isExpandedDiaryMapOpen === 'function' && isExpandedDiaryMapOpen();
+  const galleryOpen = isImageGalleryOpen();
+  if (!mapOpen && !galleryOpen) return;
   const active = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : null;
   if (isEditableFocusTarget(e.target) || isEditableFocusTarget(active)) return;
   if (e.key === 'Escape') {
     if (typeof e.preventDefault === 'function') e.preventDefault();
     if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
     if (typeof e.stopPropagation === 'function') e.stopPropagation();
-    closeImagePreviewModal();
+    if (mapOpen && typeof closeExpandedDiaryMapModal === 'function') {
+      closeExpandedDiaryMapModal();
+    } else if (galleryOpen) {
+      closeImagePreviewModal();
+    }
     return;
   }
+  if (mapOpen || !galleryOpen) return;
   if (imageGalleryState.items.length <= 1) return;
   if (e.key === 'ArrowLeft') {
     if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -723,6 +792,8 @@ function closeModals(force = false) {
   watchEditSnapshot = null;
   diaryEditSnapshot = null;
   imageGalleryState.renderSeq++;
+  if (typeof destroyGalleryDiaryMap === 'function') destroyGalleryDiaryMap();
+  if (typeof destroyExpandedDiaryMap === 'function') destroyExpandedDiaryMap();
   if (!force && typeof clearPendingOsmQueueItems === 'function') {
     clearPendingOsmQueueItems();
   }
