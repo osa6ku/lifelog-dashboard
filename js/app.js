@@ -57,7 +57,7 @@ function shouldPreventSwipeGesture({ type, clientX, startX, startY, clientY, isE
 
 function isInsideOpenDiaryEditor(target) {
   if (!target || typeof target.closest !== 'function') return false;
-  return Boolean(target.closest('#modal-diary.open, .inline-edit-wrap'));
+  return Boolean(target.closest('#modal-diary.open, #modal-watch.open, .inline-edit-wrap'));
 }
 
 function shouldPreventDiaryEditEdgeSwipe({ type, clientX, startX, startY, clientY, innerWidth, inDiaryEditor }) {
@@ -160,7 +160,16 @@ function installImeCompositionTracker() {
     recordImeCompositionStart(e && e.target);
   }, true);
   document.addEventListener('compositionend', (e) => {
-    recordImeCompositionEnd(e && e.target, Date.now());
+    const target = e && e.target;
+    recordImeCompositionEnd(target, Date.now());
+    if (target && target._pendingAutoResizeMinH && typeof autoResizeTextarea === 'function') {
+      const pendingMinH = target._pendingAutoResizeMinH;
+      target._pendingAutoResizeMinH = 0;
+      autoResizeTextarea(target, pendingMinH);
+    }
+    if (target && typeof handleLocationImeCompositionEnd === 'function') {
+      handleLocationImeCompositionEnd(target);
+    }
   }, true);
 }
 
@@ -183,9 +192,34 @@ function updateModalFixedActionBarPosition(modalId, barId) {
   const offsetPx = isOpen ? computeKeyboardOffsetPx(winH, vv) : 0;
   if (modal.style && typeof modal.style.setProperty === 'function') {
     modal.style.setProperty('--diary-kb-offset', `${offsetPx}px`);
+    if (isOpen && typeof computeBodyTextareaMaxHeightPx === 'function') {
+      modal.style.setProperty('--editor-body-max-h', `${computeBodyTextareaMaxHeightPx({ isInline: false })}px`);
+    } else {
+      modal.style.setProperty('--editor-body-max-h', '');
+    }
   }
   if (bar && bar.classList) {
     bar.classList.toggle('kb-open', offsetPx > 0);
+  }
+  if (isOpen) {
+    const bodyTaId = modalId === 'modal-watch' ? 'w-memo' : (modalId === 'modal-diary' ? 'd-body' : '');
+    const bodyTa = bodyTaId ? document.getElementById(bodyTaId) : null;
+    if (bodyTa && typeof autoResizeTextarea === 'function') {
+      autoResizeTextarea(bodyTa, 124);
+      const justFocusedBody = typeof lastBodyEditFocusState !== 'undefined' &&
+        lastBodyEditFocusState &&
+        lastBodyEditFocusState.el === bodyTa &&
+        (Date.now() - lastBodyEditFocusState.at) < 700;
+      if (justFocusedBody) {
+        const len = String(bodyTa.value || '').length;
+        if (bodyTa.selectionEnd === len && typeof bodyTa.scrollHeight === 'number') {
+          bodyTa.scrollTop = bodyTa.scrollHeight;
+        }
+        if (typeof ensureBodyTextareaVisible === 'function') ensureBodyTextareaVisible(bodyTa);
+      } else if (document.activeElement === bodyTa && typeof ensureBodyTextareaVisible === 'function') {
+        ensureBodyTextareaVisible(bodyTa);
+      }
+    }
   }
   return offsetPx;
 }
@@ -201,6 +235,15 @@ function updateWatchFixedActionBarPosition() {
 function updateAllFixedActionBarPositions() {
   updateDiaryFixedActionBarPosition();
   updateWatchFixedActionBarPosition();
+  if (typeof document !== 'undefined' && typeof activeInlineEdit !== 'undefined' && activeInlineEdit) {
+    const inlineTa = document.getElementById(`inline-ta-${activeInlineEdit.type}-${activeInlineEdit.row}`);
+    if (inlineTa && typeof autoResizeTextarea === 'function') {
+      autoResizeTextarea(inlineTa, 124);
+      if (document.activeElement === inlineTa && typeof ensureBodyTextareaVisible === 'function') {
+        ensureBodyTextareaVisible(inlineTa);
+      }
+    }
+  }
 }
 
 let diaryViewportTrackerInstalled = false;

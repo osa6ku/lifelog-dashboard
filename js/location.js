@@ -97,6 +97,58 @@ function moveInlineDiaryLocation(rowNum, idx, delta) {
 }
 
 const inlineLocHideTimers = new Map();
+let locHistoryManualOpen = false;
+const inlineLocHistoryManualOpen = new Set();
+
+function syncModalLocHistoryBtnUi() {
+  if (typeof document === 'undefined') return;
+  const btn = document.getElementById('btn-loc-history');
+  if (!btn) return;
+  if (btn.classList && typeof btn.classList.toggle === 'function') {
+    btn.classList.toggle('active', locHistoryManualOpen);
+  }
+  if (typeof btn.setAttribute === 'function') {
+    btn.setAttribute('aria-expanded', locHistoryManualOpen ? 'true' : 'false');
+  }
+}
+
+function syncInlineLocHistoryBtnUi(rowNum) {
+  if (typeof document === 'undefined') return;
+  const r = Number(rowNum);
+  const btn = document.getElementById(`btn-inline-loc-history-${r}`);
+  if (!btn) return;
+  const active = inlineLocHistoryManualOpen.has(r);
+  if (btn.classList && typeof btn.classList.toggle === 'function') {
+    btn.classList.toggle('active', active);
+  }
+  if (typeof btn.setAttribute === 'function') {
+    btn.setAttribute('aria-expanded', active ? 'true' : 'false');
+  }
+}
+
+function resetInlineLocationHistoryState(rowNum) {
+  if (rowNum !== undefined && rowNum !== null) {
+    const r = Number(rowNum);
+    inlineLocHistoryManualOpen.delete(r);
+    syncInlineLocHistoryBtnUi(r);
+    return;
+  }
+  const prevRows = Array.from(inlineLocHistoryManualOpen);
+  inlineLocHistoryManualOpen.clear();
+  prevRows.forEach(r => syncInlineLocHistoryBtnUi(r));
+}
+
+function returnFocusToDiaryBody(mode, rowNum) {
+  if (typeof document === 'undefined') return;
+  const osmModal = document.getElementById('modal-osm-register');
+  if (osmModal && osmModal.classList && osmModal.classList.contains('open')) return;
+  const target = mode === 'inline'
+    ? document.getElementById(`inline-ta-diary-${Number(rowNum)}`)
+    : document.getElementById('d-body');
+  if (target && typeof focusEditorBodyAtEnd === 'function') {
+    focusEditorBodyAtEnd(target);
+  }
+}
 
 function cancelInlineLocHideTimer(rowNum) {
   const r = Number(rowNum);
@@ -110,6 +162,8 @@ function cancelInlineLocHideTimer(rowNum) {
 function closeInlineLocSuggestions(rowNum) {
   const r = Number(rowNum);
   cancelInlineLocHideTimer(r);
+  inlineLocHistoryManualOpen.delete(r);
+  syncInlineLocHistoryBtnUi(r);
   const box = document.getElementById(`inline-loc-suggest-diary-${r}`);
   if (box) {
     if (box.dataset) box.dataset.pinned = '';
@@ -119,10 +173,11 @@ function closeInlineLocSuggestions(rowNum) {
   }
 }
 
-function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng) {
+function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng, opts = {}) {
   const name = String(rawName || '').trim();
   if (!name) return;
   const r = Number(rowNum);
+  const skipFocus = Boolean(opts && opts.skipFocusReturn);
   const input = document.getElementById(`inline-loc-input-diary-${r}`);
   const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
   const hasExplicit = hasValidCoords({ lat: explicitLat, lng: explicitLng });
@@ -135,6 +190,7 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng) {
         if (statusEl) statusEl.textContent = `「${name}」は同じ座標で既に追加されています`;
         if (input) input.value = '';
         closeInlineLocSuggestions(r);
+        if (!skipFocus) returnFocusToDiaryBody('inline', r);
         return;
       }
       inlineDiaryLocations[existingIdx] = nextLoc;
@@ -146,11 +202,13 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng) {
       if (statusEl) {
         statusEl.textContent = `座標を更新しました: ${name} (${nextLoc.lat.toFixed(4)}, ${nextLoc.lng.toFixed(4)})`;
       }
+      if (!skipFocus) returnFocusToDiaryBody('inline', r);
       return;
     }
     if (statusEl) statusEl.textContent = `「${name}」は既に追加されています`;
     if (input) input.value = '';
     closeInlineLocSuggestions(r);
+    if (!skipFocus) returnFocusToDiaryBody('inline', r);
     return;
   }
   const coords = resolveInlineLocationCoords(name, explicitLat, explicitLng);
@@ -167,6 +225,7 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng) {
     const coordNote = (coords.lat !== null && coords.lng !== null) ? ' (座標取得済)' : '';
     statusEl.textContent = `追加済み: ${name}${coordNote}（計${inlineDiaryLocations.length}件）`;
   }
+  if (!skipFocus) returnFocusToDiaryBody('inline', r);
 }
 
 function addInlineDiaryLocationFromInput(rowNum) {
@@ -175,10 +234,14 @@ function addInlineDiaryLocationFromInput(rowNum) {
   if (!input) return;
   const rawVal = input.value.trim();
   if (!rawVal) return;
-  addInlineDiaryLocation(r, rawVal, null, null);
+  addInlineDiaryLocation(r, rawVal, null, null, { skipFocusReturn: true });
   const added = inlineDiaryLocations.find(l => l.name === rawVal);
+  let osmOpened = false;
   if (added && !hasValidCoords(added)) {
-    promptOsmRegistrationIfUnmatched({ name: rawVal, mode: 'inline', rowNum: r });
+    osmOpened = Boolean(promptOsmRegistrationIfUnmatched({ name: rawVal, mode: 'inline', rowNum: r }));
+  }
+  if (!osmOpened) {
+    returnFocusToDiaryBody('inline', r);
   }
 }
 
@@ -241,9 +304,63 @@ function showInlineDiaryLocSuggestions(rowNum) {
   if (!input) return;
   const q = input.value;
   const cands = getDiaryLocationHistory(q);
-  renderInlineLocationCandidates(r, cands, { pin: false });
-  if (statusEl && cands.length > 0 && !q.trim()) {
-    statusEl.textContent = '定番・履歴から選択 / 📍で現在地近傍 / 🔍でキーワード検索';
+  const shown = renderInlineLocationCandidates(r, cands, { pin: inlineLocHistoryManualOpen.has(r) });
+  if (statusEl) {
+    if (shown > 0) {
+      statusEl.textContent = q.trim()
+        ? `候補 ${shown}件（タップで追加 / 🔍でキーワード検索）`
+        : '定番・履歴から選択 / 📍で現在地近傍 / 🔍でキーワード検索';
+    } else if (q.trim()) {
+      statusEl.textContent = '履歴に一致なし（🔍で場所検索 / ＋で追加）';
+    }
+  }
+}
+
+function toggleInlineLocationHistory(rowNum) {
+  const r = Number(rowNum);
+  cancelInlineLocHideTimer(r);
+  const box = document.getElementById(`inline-loc-suggest-diary-${r}`);
+  const isOpen = Boolean(box && box.classList && box.classList.contains('open'));
+  if (inlineLocHistoryManualOpen.has(r) || isOpen) {
+    closeInlineLocSuggestions(r);
+    const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
+    if (statusEl) statusEl.textContent = '';
+    return false;
+  }
+  inlineLocHistoryManualOpen.add(r);
+  syncInlineLocHistoryBtnUi(r);
+  const input = document.getElementById(`inline-loc-input-diary-${r}`);
+  const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
+  const q = input ? String(input.value || '') : '';
+  const cands = getDiaryLocationHistory(q);
+  const shown = renderInlineLocationCandidates(r, cands, { pin: true });
+  if (statusEl) {
+    statusEl.textContent = shown > 0
+      ? '定番・履歴から選択 / 📍で現在地近傍 / 🔍でキーワード検索'
+      : (cands.length > 0 ? '追加可能な履歴スポットはありません（すべて追加済み）' : '保存済みの場所履歴はまだありません');
+  }
+  return shown > 0;
+}
+
+function onInlineLocationInput(event, inputEl, rowNum) {
+  const r = Number(rowNum);
+  const inp = inputEl || document.getElementById(`inline-loc-input-diary-${r}`);
+  if (!inp) return;
+  if (typeof isImeActivelyComposing === 'function' && isImeActivelyComposing(event, inp)) {
+    return;
+  }
+  const q = String(inp.value || '');
+  if (q.trim().length >= 1) {
+    showInlineDiaryLocSuggestions(r);
+    return;
+  }
+  if (inlineLocHistoryManualOpen.has(r)) {
+    const cands = getDiaryLocationHistory('');
+    renderInlineLocationCandidates(r, cands, { pin: true });
+  } else {
+    closeInlineLocSuggestions(r);
+    const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
+    if (statusEl) statusEl.textContent = '';
   }
 }
 
@@ -254,7 +371,7 @@ function hideInlineDiaryLocSuggestions(rowNum) {
     inlineLocHideTimers.delete(r);
     const box = document.getElementById(`inline-loc-suggest-diary-${r}`);
     if (!box) return;
-    if (box.dataset && box.dataset.pinned === '1') return;
+    if ((box.dataset && box.dataset.pinned === '1') || inlineLocHistoryManualOpen.has(r)) return;
     box.classList.remove('open');
     box.style.display = 'none';
   }, 200);
@@ -646,12 +763,17 @@ function addLocationFromInput() {
   const names = val.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
   names.forEach(v => addDiaryLocation(v));
   inp.value = '';
+  closeModalLocationSuggestions(false);
   document.getElementById('loc-status').textContent = `場所を追加しました（計${diaryLocations.length}件）`;
+  let osmOpened = false;
   if (names.length === 1) {
     const added = diaryLocations.find(l => l.name === names[0]);
     if (added && !hasValidCoords(added)) {
-      promptOsmRegistrationIfUnmatched({ name: names[0], mode: 'modal', rowNum: null });
+      osmOpened = Boolean(promptOsmRegistrationIfUnmatched({ name: names[0], mode: 'modal', rowNum: null }));
     }
+  }
+  if (!osmOpened) {
+    returnFocusToDiaryBody('modal', null);
   }
 }
 
@@ -672,14 +794,23 @@ function removeDiaryLocation(idx) {
 }
 
 
-function resetLocationPicker() {
-  document.getElementById('loc-status').textContent = '';
+function closeModalLocationSuggestions(clearStatus = false) {
+  locHistoryManualOpen = false;
+  syncModalLocHistoryBtnUi();
+  if (clearStatus) {
+    const statusEl = document.getElementById('loc-status');
+    if (statusEl) statusEl.textContent = '';
+  }
   const box = document.getElementById('loc-suggestions');
   if (box) {
     box.classList.remove('open');
     box.style.display = 'none';
     box.innerHTML = '';
   }
+}
+
+function resetLocationPicker() {
+  closeModalLocationSuggestions(true);
 }
 
 
@@ -886,12 +1017,94 @@ function showLocationHistory() {
   const hist = getDiaryLocationHistory(q);
   const statusEl = document.getElementById('loc-status');
   if (hist.length > 0) {
-    statusEl.textContent = q.trim()
-      ? `候補 ${hist.length}件（タップで追加 / 🔍で新規検索）`
-      : `定番・履歴 ${hist.length}件（タップで追加 / 📍で現在地近傍を検索）`;
-    renderLocationSuggestions(hist);
+    const shown = renderLocationSuggestions(hist);
+    if (shown > 0) {
+      statusEl.textContent = q.trim()
+        ? `候補 ${shown}件（タップで追加 / 🔍で新規検索）`
+        : `定番・履歴 ${shown}件（タップで追加 / 📍で現在地近傍を検索）`;
+    } else {
+      statusEl.textContent = '';
+    }
   } else {
     renderLocationSuggestions([]);
+  }
+}
+
+function toggleModalLocationHistory() {
+  const box = document.getElementById('loc-suggestions');
+  const isOpen = Boolean(box && box.classList && box.classList.contains('open'));
+  if (locHistoryManualOpen || isOpen) {
+    closeModalLocationSuggestions(true);
+    return false;
+  }
+  locHistoryManualOpen = true;
+  syncModalLocHistoryBtnUi();
+  const q = document.getElementById('d-loc')?.value || '';
+  const hist = getDiaryLocationHistory(q);
+  const shown = renderLocationSuggestions(hist);
+  const statusEl = document.getElementById('loc-status');
+  if (shown > 0) {
+    if (statusEl) {
+      statusEl.textContent = q.trim()
+        ? `候補 ${shown}件（タップで追加 / 🔍で新規検索）`
+        : `定番・履歴 ${shown}件（タップで追加 / 📍で現在地近傍を検索）`;
+    }
+    return true;
+  }
+  locHistoryManualOpen = false;
+  syncModalLocHistoryBtnUi();
+  if (statusEl) {
+    statusEl.textContent = hist.length > 0
+      ? '追加可能な履歴スポットはありません（すべて追加済み）'
+      : '保存済みの場所履歴はまだありません';
+  }
+  return false;
+}
+
+function onModalLocationInput(event, inputEl) {
+  const inp = inputEl || document.getElementById('d-loc');
+  if (!inp) return;
+  if (typeof isImeActivelyComposing === 'function' && isImeActivelyComposing(event, inp)) {
+    return;
+  }
+  const q = String(inp.value || '');
+  if (q.trim().length >= 1) {
+    const hist = getDiaryLocationHistory(q);
+    const shown = renderLocationSuggestions(hist);
+    const statusEl = document.getElementById('loc-status');
+    if (statusEl) {
+      statusEl.textContent = shown > 0
+        ? `候補 ${shown}件（タップで追加 / 🔍で新規検索）`
+        : '履歴に一致なし（🔍で場所検索 / ＋で追加）';
+    }
+    return;
+  }
+  if (locHistoryManualOpen) {
+    showLocationHistory();
+  } else {
+    closeModalLocationSuggestions(true);
+  }
+}
+
+function refreshModalLocationSuggestionsIfActive() {
+  const inp = document.getElementById('d-loc');
+  if (!inp) return;
+  if (typeof isImeActivelyComposing === 'function' && isImeActivelyComposing(null, inp)) return;
+  const hasQuery = String(inp.value || '').trim().length >= 1;
+  if (locHistoryManualOpen || hasQuery) {
+    showLocationHistory();
+  }
+}
+
+function handleLocationImeCompositionEnd(target) {
+  if (!target || !target.id) return;
+  if (target.id === 'd-loc') {
+    onModalLocationInput(null, target);
+    return;
+  }
+  const m = String(target.id).match(/^inline-loc-input-diary-(\d+)$/);
+  if (m) {
+    onInlineLocationInput(null, target, Number(m[1]));
   }
 }
 
@@ -910,11 +1123,8 @@ function selectLocationCandidate(idx) {
   } else {
     document.getElementById('loc-status').textContent = `追加済み: ${it.name}${coordNote ? ' (座標取得済)' : ''}（計${diaryLocations.length}件・さらに追加可）`;
   }
-  const box = document.getElementById('loc-suggestions');
-  if (box) {
-    box.classList.remove('open');
-    box.style.display = 'none';
-  }
+  closeModalLocationSuggestions(false);
+  returnFocusToDiaryBody('modal', null);
 }
 
 async function fetchNearbyLocations() {
@@ -1648,6 +1858,7 @@ async function confirmOsmRegisterModal() {
       3500
     );
   }
+  returnFocusToDiaryBody(ctx.mode === 'inline' ? 'inline' : 'modal', ctx.rowNum);
 }
 
 

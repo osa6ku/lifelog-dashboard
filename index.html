@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.47.0</title>
+  <title>ライフログ・ダッシュボード v1.48.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.47.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.48.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -74,7 +74,7 @@
     </div>
     <div class="list-tools-drawer" id="watch-tools-drawer">
       <div class="search-row">
-        <input class="search-input" id="watch-search" type="search" placeholder="タイトル・出演者・スタッフ・メモを検索..." oninput="onWatchSearchInput()" onsearch="onWatchSearchInput()" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();runWatchServerQuery();}">
+        <input class="search-input" id="watch-search" type="search" placeholder="タイトル・出演者・スタッフ・本文を検索..." oninput="onWatchSearchInput()" onsearch="onWatchSearchInput()" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();runWatchServerQuery();}">
         <button type="button" class="btn-sm primary" onclick="runWatchServerQuery()" title="全期間からサーバー検索">🔍</button>
         <button type="button" class="btn-sm" onclick="openWatchTagPickerModal()" title="出演者・監督スタッフのタグから絞り込む">🏷️ タグ</button>
         <button type="button" class="btn-sm" onclick="openCrossSearch(document.getElementById('watch-search').value)" title="日記＋鑑賞記録を横断検索">🌐</button>
@@ -218,7 +218,7 @@
     </div>
     <div class="field"><label>関連URL</label><input id="w-url" type="url" placeholder="https://..."></div>
     <div class="field"><label>作品概要</label><textarea id="w-summary" rows="3"></textarea></div>
-    <div class="field"><label>メモ・感想</label><textarea id="w-memo" rows="8" style="min-height:220px;line-height:1.6;" oninput="autoResizeTextarea(this, 220)"></textarea></div>
+    <div class="field"><label>本文</label><textarea id="w-memo" class="editor-body-ta" rows="6" oninput="autoResizeTextarea(this)" placeholder="感想や出来事..."></textarea></div>
     <div class="field" id="w-notion-wrap" style="display:none;"><label>Notion元URL</label><a id="w-notion-link" class="related-url-badge" target="_blank" rel="noopener noreferrer" href="#">🔗 Notion元ページを開く</a></div>
     <div class="field"><label><input type="checkbox" id="w-wiki" checked style="width:auto;"> <span id="w-wiki-label">登録時にWikipediaからキャスト・概要を自動補完する</span></label></div>
     <button type="button" class="btn-big" id="btn-watch-wiki-preview" style="display:none;width:100%;margin-bottom:8px;background:#0284c7;" onclick="openWikiPreviewForEditingWatch()">🌐 Wikipedia補完（候補プレビュー）</button>
@@ -289,7 +289,8 @@
       <label>場所・位置情報（複数スポット追加可）</label>
       <div id="d-loc-chips" class="loc-chips"></div>
       <div class="loc-row">
-        <input id="d-loc" placeholder="場所名を入力して ＋ / 🔍 / 📍" onfocus="showLocationHistory()" oninput="showLocationHistory()" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();addLocationFromInput();}">
+        <input id="d-loc" placeholder="場所名を入力して ＋ / 🔍 / 📍" oninput="onModalLocationInput(event, this)" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();addLocationFromInput();}">
+        <button type="button" class="btn-loc-history" id="btn-loc-history" onclick="toggleModalLocationHistory()" aria-expanded="false" title="過去の場所履歴・定番スポットを表示/非表示">履歴</button>
         <button type="button" class="btn-icon" onclick="addLocationFromInput()" title="入力した場所を追加">＋</button>
         <button type="button" class="btn-icon" id="btn-loc-gps" onclick="fetchNearbyLocations()" title="現在地から周辺スポットを取得">📍</button>
         <button type="button" class="btn-icon" id="btn-loc-search" onclick="searchLocationByKeyword()" title="キーワードで場所を検索">🔍</button>
@@ -297,7 +298,7 @@
       <div id="loc-status" class="loc-status"></div>
       <div id="loc-suggestions" class="loc-suggestions" style="display:none;"></div>
     </div>
-    <div class="field"><label>本文 *</label><textarea id="d-body" rows="8" style="min-height:220px;line-height:1.6;" oninput="autoResizeTextarea(this, 220)" placeholder="出来事やメモ..."></textarea></div>
+    <div class="field"><label>本文 *</label><textarea id="d-body" class="editor-body-ta" rows="6" oninput="autoResizeTextarea(this)" placeholder="出来事やメモ..."></textarea></div>
     <div class="meal-box">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <strong style="font-size:13px;color:#047857;">🍽️ 食事・栄養ログ（任意）</strong>

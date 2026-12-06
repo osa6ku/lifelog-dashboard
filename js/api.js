@@ -173,7 +173,7 @@ function editPendingDiaryDraft() {
   document.getElementById('d-body').value = p.body || '';
   diaryLocations = Array.isArray(p.locations) ? p.locations.map(l => ({ ...l })) : [];
   renderLocationChips();
-  autoResizeTextarea(document.getElementById('d-body'), 220);
+  focusEditorBodyAtEnd(document.getElementById('d-body'));
 }
 
 function discardPendingDiaryDraft() {
@@ -183,10 +183,129 @@ function discardPendingDiaryDraft() {
 }
 
 
-function autoResizeTextarea(el, minH = 180) {
-  if (!el) return;
+let lastBodyEditFocusState = null;
+
+function computeBodyTextareaMaxHeightPx(opts = {}) {
+  const winW = opts.innerWidth !== undefined
+    ? Number(opts.innerWidth)
+    : (typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? Number(window.innerWidth) : 390);
+  const winH = opts.innerHeight !== undefined
+    ? Number(opts.innerHeight)
+    : (typeof window !== 'undefined' && Number(window.innerHeight) > 0 ? Number(window.innerHeight) : 800);
+  const vv = opts.visualViewport !== undefined
+    ? opts.visualViewport
+    : (typeof window !== 'undefined' ? window.visualViewport : null);
+  const vvH = (vv && typeof vv.height === 'number' && vv.height > 0) ? Number(vv.height) : winH;
+  const visibleH = Math.min(winH, vvH);
+  const ratio = winW > 768 ? 0.50 : 0.42;
+  const baseRatioCap = Math.round(winH * ratio);
+  const reservePx = opts.isInline ? 110 : 140;
+  const fitVisibleCap = Math.max(108, Math.round(visibleH - reservePx));
+  return Math.max(108, Math.min(baseRatioCap, fitVisibleCap));
+}
+
+function autoResizeTextarea(el, minH = 124) {
+  if (!el || !el.style) return 0;
+  if (typeof isImeActivelyComposing === 'function' && isImeActivelyComposing(null, el)) {
+    el._pendingAutoResizeMinH = minH;
+    return 0;
+  }
+  el._pendingAutoResizeMinH = 0;
+  const isInline = Boolean(el.classList && typeof el.classList.contains === 'function' && el.classList.contains('inline-edit-ta'));
+  const isBodyTa = isInline || el.id === 'd-body' || el.id === 'w-memo' || Boolean(el.classList && typeof el.classList.contains === 'function' && el.classList.contains('editor-body-ta'));
+  const maxH = isBodyTa ? computeBodyTextareaMaxHeightPx({ isInline }) : 0;
+  const effectiveMinH = maxH > 0 ? Math.min(minH, maxH) : minH;
+
+  const modalContainer = typeof el.closest === 'function' ? el.closest('.modal') : null;
+  const prevModalScroll = modalContainer && typeof modalContainer.scrollTop === 'number' ? modalContainer.scrollTop : null;
+  const prevTaScroll = typeof el.scrollTop === 'number' ? el.scrollTop : 0;
+
+  if (maxH > 0) el.style.maxHeight = `${maxH}px`;
   el.style.height = 'auto';
-  el.style.height = Math.max(el.scrollHeight + 4, minH) + 'px';
+  const rawDesired = Math.max((Number(el.scrollHeight) || 0) + 4, effectiveMinH);
+  const nextH = maxH > 0 ? Math.min(rawDesired, maxH) : rawDesired;
+  el.style.height = `${nextH}px`;
+  if (maxH > 0) {
+    el.style.overflowY = rawDesired > maxH ? 'auto' : 'hidden';
+  }
+
+  if (modalContainer && prevModalScroll !== null) {
+    modalContainer.scrollTop = prevModalScroll;
+  }
+  if (maxH > 0 && rawDesired > maxH && typeof el.scrollTop === 'number') {
+    el.scrollTop = prevTaScroll;
+  }
+  return nextH;
+}
+
+function ensureBodyTextareaVisible(el) {
+  if (!el) return;
+  if (typeof el.scrollIntoView === 'function') {
+    try { el.scrollIntoView({ block: 'nearest' }); } catch (_) {
+      try { el.scrollIntoView(); } catch (__) {}
+    }
+  }
+  if (typeof el.getBoundingClientRect !== 'function') return;
+  const modalContainer = typeof el.closest === 'function' ? el.closest('.modal') : null;
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const winH = typeof window !== 'undefined' && Number(window.innerHeight) > 0 ? Number(window.innerHeight) : 0;
+  if (!winH) return;
+  const visTopBase = vv && typeof vv.offsetTop === 'number' ? vv.offsetTop : 0;
+  const visBottomBase = vv && typeof vv.height === 'number' ? (visTopBase + vv.height) : winH;
+  let barH = 62;
+  if (typeof document !== 'undefined') {
+    const barId = el.id === 'w-memo' ? 'watch-fixed-action-bar' : (el.id === 'd-body' ? 'diary-fixed-action-bar' : '');
+    const barEl = barId ? document.getElementById(barId) : null;
+    if (barEl && typeof barEl.getBoundingClientRect === 'function') {
+      const bRect = barEl.getBoundingClientRect();
+      if (bRect && bRect.height > 0) barH = bRect.height;
+    }
+  }
+  const visBottom = visBottomBase - (modalContainer ? (barH + 12) : 16);
+  if (modalContainer && typeof modalContainer.scrollTop === 'number') {
+    const modalRect = typeof modalContainer.getBoundingClientRect === 'function' ? modalContainer.getBoundingClientRect() : null;
+    const visTop = Math.max(visTopBase + 12, modalRect ? modalRect.top + 12 : 12);
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom > visBottom) {
+      modalContainer.scrollTop += (rect.bottom - visBottom);
+    }
+    const rectAfter = el.getBoundingClientRect();
+    if (rectAfter.top < visTop) {
+      modalContainer.scrollTop -= (visTop - rectAfter.top);
+    }
+  }
+}
+
+function focusInputAtEnd(el) {
+  if (!el) return;
+  if (typeof el.focus === 'function') {
+    try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+  }
+  const len = String(el.value || '').length;
+  if (typeof el.setSelectionRange === 'function') {
+    try { el.setSelectionRange(len, len); } catch (_) {}
+  }
+  el.selectionStart = len;
+  el.selectionEnd = len;
+}
+
+function focusEditorBodyAtEnd(el) {
+  if (!el) return;
+  autoResizeTextarea(el, 124);
+  if (typeof el.focus === 'function') {
+    try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+  }
+  const len = String(el.value || '').length;
+  if (typeof el.setSelectionRange === 'function') {
+    try { el.setSelectionRange(len, len); } catch (_) {}
+  }
+  el.selectionStart = len;
+  el.selectionEnd = len;
+  if (typeof el.scrollHeight === 'number') {
+    el.scrollTop = el.scrollHeight;
+  }
+  lastBodyEditFocusState = { el, at: Date.now() };
+  ensureBodyTextareaVisible(el);
 }
 
 
@@ -225,6 +344,19 @@ function recordImeCompositionEnd(target, nowMs = Date.now()) {
   if (imeCompositionMap && target && typeof target === 'object') {
     imeCompositionMap.set(target, { composing: false, endedAt: ts });
   }
+}
+
+function isImeActivelyComposing(event, inputEl) {
+  if (event) {
+    if (event.isComposing === true) return true;
+    if (event.keyCode === 229 || event.which === 229) return true;
+  }
+  const el = inputEl || (event && event.target);
+  if (imeCompositionMap && el && typeof el === 'object') {
+    const state = imeCompositionMap.get(el);
+    if (state && state.composing) return true;
+  }
+  return false;
 }
 
 function isImeComposing(event, inputEl, nowMs = Date.now()) {

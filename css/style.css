@@ -160,12 +160,36 @@
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
     .field input, .field select, .field textarea {
-      width: 100%; padding: 10px; border: 1px solid var(--border);
-      border-radius: 10px; font-size: 15px; font-family: inherit;
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+      border-radius: 10px; font-size: 16px; font-family: inherit;
+      -webkit-user-select: text; user-select: text;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      outline: none; border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.16);
     }
     .field textarea {
       touch-action: pan-y;
       overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+    .editor-body-ta {
+      font-size: 16px;
+      line-height: 1.65;
+      min-height: 124px;
+      max-height: var(--editor-body-max-h, 42dvh);
+      overflow-y: auto;
+      resize: vertical;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-y;
+      -webkit-user-select: text;
+      user-select: text;
+    }
+    @media (min-width: 769px) {
+      .editor-body-ta {
+        max-height: var(--editor-body-max-h, 50vh);
+      }
     }
     .loading { text-align: center; padding: 32px; color: var(--muted); }
     .thumb-strip {
@@ -178,8 +202,19 @@
     .lightbox-img {
       width: 100%; max-height: 65vh; object-fit: contain; border-radius: 10px; background: #111827;
     }
-    .loc-row { display: flex; gap: 6px; align-items: center; }
-    .loc-row input { flex: 1; }
+    .loc-row { display: flex; gap: 5px; align-items: center; }
+    .loc-row input { flex: 1; min-width: 0; }
+    .btn-loc-history {
+      flex: 0 0 auto; height: 42px; min-width: 44px; padding: 0 9px;
+      border: 1px solid var(--border); border-radius: 10px;
+      background: #f9fafb; color: var(--text); font-size: 12px; font-weight: 700;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+      white-space: nowrap; touch-action: manipulation;
+    }
+    .btn-loc-history.active,
+    .btn-loc-history-inline.active {
+      background: #eff6ff; color: #1d4ed8; border-color: #93c5fd;
+    }
     .btn-icon {
       flex: 0 0 auto; height: 42px; min-width: 44px; padding: 0 10px;
       border: 1px solid var(--border); border-radius: 10px;
@@ -311,11 +346,16 @@
     .editable-text-area:hover { background: #f9fafb; }
     .inline-edit-wrap { margin-top: 6px; }
     .inline-edit-ta {
-      width: 100%; min-height: 180px; padding: 10px 12px;
-      border: 1.5px solid var(--primary); border-radius: 8px;
-      font-size: 14px; line-height: 1.6; font-family: inherit;
+      width: 100%; min-height: 124px; padding: 10px 12px;
+      border: 1.5px solid var(--primary); border-radius: 10px;
+      font-size: 16px; line-height: 1.65; font-family: inherit;
       resize: vertical; background: #fff; color: var(--text); box-sizing: border-box;
       touch-action: pan-y; overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      -webkit-user-select: text; user-select: text;
+    }
+    .inline-body-label {
+      display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin: 4px 0 4px;
     }
     .inline-edit-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
     .tag-suggest-box {
@@ -334,18 +374,21 @@
     .inline-tag-field label { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
     .inline-tag-input {
       width: 100%; padding: 7px 10px; border: 1px solid var(--border);
-      border-radius: 8px; font-size: 13px; font-family: inherit; box-sizing: border-box;
+      border-radius: 8px; font-size: 16px; font-family: inherit; box-sizing: border-box;
+      -webkit-user-select: text; user-select: text;
     }
     .inline-title-input {
       width: 100%; padding: 8px 10px; border: 1px solid var(--border);
-      border-radius: 8px; font-size: 15px; font-weight: 700; font-family: inherit;
+      border-radius: 8px; font-size: 16px; font-weight: 700; font-family: inherit;
       box-sizing: border-box; margin-bottom: 8px; background: #fff; color: var(--text);
+      -webkit-user-select: text; user-select: text;
     }
     .inline-loc-wrap { margin-bottom: 8px; }
-    .inline-loc-row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+    .inline-loc-row { display: flex; gap: 5px; align-items: center; margin-top: 4px; }
     .inline-loc-row input {
       flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border);
-      border-radius: 8px; font-size: 13px; font-family: inherit; box-sizing: border-box;
+      border-radius: 8px; font-size: 16px; font-family: inherit; box-sizing: border-box;
+      -webkit-user-select: text; user-select: text;
     }
     .period-nav {
       display: flex; align-items: center; gap: 4px; flex-wrap: wrap;

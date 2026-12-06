@@ -34,8 +34,8 @@ async function loadDiaryData(forceRenderNut, opts = {}) {
   if (Array.isArray(data.locationPresets) && data.locationPresets.length > 0) {
     serverLocationPresets = data.locationPresets;
     saveCachedLocationPresets(serverLocationPresets);
-    if (document.getElementById('modal-diary')?.classList.contains('open')) {
-      showLocationHistory();
+    if (document.getElementById('modal-diary')?.classList.contains('open') && typeof refreshModalLocationSuggestionsIfActive === 'function') {
+      refreshModalLocationSuggestionsIfActive();
     }
   }
   if (Array.isArray(data.locationHistory) && data.locationHistory.length > 0) {
@@ -155,6 +155,9 @@ async function startInlineEdit(type, row, event) {
   activeInlineEdit = { type, row: targetRow };
   inlineDiaryLocations = [];
   inlineDiaryOrigCoords = new Map();
+  if (typeof resetInlineLocationHistoryState === 'function') {
+    resetInlineLocationHistoryState();
+  }
   if (type === 'diary') {
     const entry = diaryData.find(d => Number(d.row) === targetRow);
     if (entry) {
@@ -167,15 +170,10 @@ async function startInlineEdit(type, row, event) {
   }
   renderDiary();
   renderWatch();
-  setTimeout(() => {
-    const ta = document.getElementById(`inline-ta-${type}-${targetRow}`);
-    if (ta) {
-      autoResizeTextarea(ta, 180);
-      ta.focus();
-      const len = ta.value.length;
-      ta.setSelectionRange(len, len);
-    }
-  }, 0);
+  const ta = document.getElementById(`inline-ta-${type}-${targetRow}`);
+  if (ta && typeof focusEditorBodyAtEnd === 'function') {
+    focusEditorBodyAtEnd(ta);
+  }
 }
 
 function cancelInlineEdit() {
@@ -183,6 +181,7 @@ function cancelInlineEdit() {
     if (!confirm('未保存の変更を破棄して元の表示に戻しますか？')) return;
   }
   if (typeof clearPendingOsmQueueItems === 'function') clearPendingOsmQueueItems();
+  if (typeof resetInlineLocationHistoryState === 'function') resetInlineLocationHistoryState();
   activeInlineEdit = null;
   inlineDiaryLocations = [];
   inlineDiaryOrigCoords = new Map();
@@ -197,6 +196,7 @@ async function openDetailFromInline(type, row, id) {
       : await saveInlineWatch(row, { waitForCommit: true });
     if (!ok) return;
   } else {
+    if (typeof resetInlineLocationHistoryState === 'function') resetInlineLocationHistoryState();
     activeInlineEdit = null;
     inlineDiaryLocations = [];
     inlineDiaryOrigCoords = new Map();
@@ -216,7 +216,7 @@ async function saveInlineDiary(row, opts = {}) {
   // 入力欄に残っている未追加の場所テキストがあれば自動追加
   const pendingLocInput = document.getElementById(`inline-loc-input-diary-${rowNum}`);
   if (pendingLocInput && pendingLocInput.value.trim()) {
-    addInlineDiaryLocation(rowNum, pendingLocInput.value.trim(), null, null);
+    addInlineDiaryLocation(rowNum, pendingLocInput.value.trim(), null, null, { skipFocusReturn: true });
   }
   const newBody = ta.value;
   const idx = diaryData.findIndex(d => Number(d.row) === rowNum);
@@ -586,7 +586,7 @@ function applyDiaryAutoDraftToModal(draft) {
   }
   const bodyEl = document.getElementById('d-body');
   if (bodyEl && typeof autoResizeTextarea === 'function') {
-    autoResizeTextarea(bodyEl, 220);
+    autoResizeTextarea(bodyEl, 124);
   }
   return true;
 }
@@ -641,7 +641,8 @@ function buildDiaryCardHtml(d) {
         <div class="inline-loc-wrap">
           <div id="inline-loc-chips-diary-${rowNum}" class="loc-chips">${inlineLocChipsHtml}</div>
           <div class="inline-loc-row">
-            <input id="inline-loc-input-diary-${rowNum}" placeholder="場所名を入力して ＋ / 📍 / 🔍" onfocus="showInlineDiaryLocSuggestions(${rowNum})" oninput="showInlineDiaryLocSuggestions(${rowNum})" onblur="hideInlineDiaryLocSuggestions(${rowNum})" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();addInlineDiaryLocationFromInput(${rowNum});}">
+            <input id="inline-loc-input-diary-${rowNum}" placeholder="場所名を入力して ＋ / 📍 / 🔍" oninput="onInlineLocationInput(event, this, ${rowNum})" onblur="hideInlineDiaryLocSuggestions(${rowNum})" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();addInlineDiaryLocationFromInput(${rowNum});}">
+            <button type="button" class="btn-sm btn-loc-history-inline" id="btn-inline-loc-history-${rowNum}" onmousedown="event.preventDefault()" onclick="toggleInlineLocationHistory(${rowNum})" aria-expanded="false" title="過去の場所履歴・定番スポットを表示/非表示">履歴</button>
             <button type="button" class="btn-sm" onclick="addInlineDiaryLocationFromInput(${rowNum})" title="入力した場所を追加">＋</button>
             <button type="button" class="btn-sm" id="btn-inline-loc-gps-${rowNum}" onclick="fetchInlineNearbyLocations(${rowNum})" title="現在地から近傍スポットを取得">📍</button>
             <button type="button" class="btn-sm" id="btn-inline-loc-search-${rowNum}" onclick="searchInlineLocationByKeyword(${rowNum})" title="キーワードで場所を検索">🔍</button>
@@ -649,7 +650,8 @@ function buildDiaryCardHtml(d) {
           <div id="inline-loc-status-diary-${rowNum}" class="inline-loc-status"></div>
           <div id="inline-loc-suggest-diary-${rowNum}" class="loc-suggestions" style="display:none;"></div>
         </div>
-        <textarea id="inline-ta-diary-${rowNum}" class="inline-edit-ta" oninput="autoResizeTextarea(this, 180)" placeholder="出来事やメモ...">${esc(d.body || '')}</textarea>
+        <label class="inline-body-label">本文</label>
+        <textarea id="inline-ta-diary-${rowNum}" class="inline-edit-ta editor-body-ta" oninput="autoResizeTextarea(this)" placeholder="出来事やメモ...">${esc(d.body || '')}</textarea>
         <div class="inline-edit-actions">
           <button class="btn-sm primary" onclick="saveInlineDiary(${rowNum})">💾 保存</button>
           <button class="btn-sm" onclick="cancelInlineEdit()">キャンセル</button>
@@ -761,18 +763,24 @@ function openDiaryModal() {
   renderLocationChips();
   renderEditExistingPhotos(null);
   resetLocationPicker();
-  showLocationHistory();
   const draftDate = document.getElementById('d-date').value;
   diaryEditSnapshot = captureDiaryModalState();
   activeDiaryAutoDraftKey = getDiaryAutoDraftKey(draftDate, 'new');
   const savedDraft = loadDiaryAutoDraft(draftDate, 'new');
   if (savedDraft) {
     applyDiaryAutoDraftToModal(savedDraft);
+    resetLocationPicker();
     showToast('下書きを復元しました', 'info', null, 3000);
   }
   document.getElementById('modal-diary').classList.add('open');
   if (typeof updateDiaryFixedActionBarPosition === 'function') {
     updateDiaryFixedActionBarPosition();
+  }
+  if (typeof autoResizeTextarea === 'function') {
+    autoResizeTextarea(document.getElementById('d-body'), 124);
+  }
+  if (typeof focusInputAtEnd === 'function') {
+    focusInputAtEnd(document.getElementById('d-title'));
   }
 }
 
@@ -805,17 +813,20 @@ function openEditDiaryModal(row, id) {
   renderLocationChips();
   renderEditExistingPhotos(entry);
   resetLocationPicker();
-  showLocationHistory();
   diaryEditSnapshot = captureDiaryModalState();
   activeDiaryAutoDraftKey = getDiaryAutoDraftKey(entry.date, entry.id);
   const savedDraft = loadDiaryAutoDraft(entry.date, entry.id);
   if (savedDraft) {
     applyDiaryAutoDraftToModal(savedDraft);
+    resetLocationPicker();
     showToast('下書きを復元しました', 'info', null, 3000);
   }
   document.getElementById('modal-diary').classList.add('open');
   if (typeof updateDiaryFixedActionBarPosition === 'function') {
     updateDiaryFixedActionBarPosition();
+  }
+  if (typeof focusEditorBodyAtEnd === 'function') {
+    focusEditorBodyAtEnd(document.getElementById('d-body'));
   }
 }
 

@@ -268,7 +268,7 @@ function renderWatchDetailView(item) {
   const summaryHtml = item.summary
     ? `<div class="detail-section"><div class="detail-section-label">📖 作品概要</div><div class="detail-sub-body">${renderRichText(item.summary)}</div></div>`
     : '';
-  const memoHtml = `<div class="detail-section"><div class="detail-section-label">📝 感想・メモ</div><div class="detail-body">${item.memo ? renderRichText(item.memo) : '<span style="color:#9ca3af;">（メモなし）</span>'}</div></div>`;
+  const memoHtml = `<div class="detail-section"><div class="detail-section-label">📝 本文</div><div class="detail-body">${item.memo ? renderRichText(item.memo) : '<span style="color:#9ca3af;">（本文なし）</span>'}</div></div>`;
   const notionHtml = (item.notionUrl && /^https?:\/\//i.test(String(item.notionUrl).trim()))
     ? `<div class="related-url-row"><a class="related-url-badge" target="_blank" rel="noopener noreferrer" href="${esc(String(item.notionUrl).trim())}" onclick="event.stopPropagation()">🔗 Notion元ページを開く</a></div>`
     : '';
@@ -548,11 +548,34 @@ function renderWatch() {
     const stars = item.rating ? '★'.repeat(Number(item.rating)) : '';
     const cleanTitle = sanitizeDisplayText(item.title);
     const updatedLabel = formatWatchUpdatedAtLabel(item.updatedAt);
+    const rowNum = Number(item.row || 0);
+    const isEditing = activeInlineEdit && activeInlineEdit.type === 'watch' && Number(activeInlineEdit.row) === rowNum;
     const memoSnippet = item.memo
       ? `<div class="card-cast compact-memo list-snippet">${renderRichText(item.memo)}</div>`
       : '';
+    const bodyAreaHtml = isEditing
+      ? `<div class="inline-edit-wrap">
+          <label class="inline-body-label">本文</label>
+          <textarea id="inline-ta-watch-${rowNum}" class="inline-edit-ta editor-body-ta" oninput="autoResizeTextarea(this)" placeholder="感想や出来事...">${esc(sanitizeDisplayText(item.memo || ''))}</textarea>
+          <div class="inline-tag-field">
+            <label>👥 出演者（カンマ区切り）</label>
+            <input id="inline-cast-watch-${rowNum}" class="inline-tag-input" value="${esc(sanitizeDisplayText(item.cast || ''))}" placeholder="出演者名..." oninput="showWatchTagSuggestions('cast', 'inline-cast-watch-${rowNum}', 'inline-cast-suggest-${rowNum}')" onblur="hideWatchTagSuggestions('inline-cast-suggest-${rowNum}')" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();saveInlineWatch(${rowNum});}">
+            <div id="inline-cast-suggest-${rowNum}" class="tag-suggest-box"></div>
+          </div>
+          <div class="inline-tag-field">
+            <label>🎬 監督・スタッフ（カンマ区切り）</label>
+            <input id="inline-staff-watch-${rowNum}" class="inline-tag-input" value="${esc(sanitizeDisplayText(item.staff || ''))}" placeholder="スタッフ名..." oninput="showWatchTagSuggestions('staff', 'inline-staff-watch-${rowNum}', 'inline-staff-suggest-${rowNum}')" onblur="hideWatchTagSuggestions('inline-staff-suggest-${rowNum}')" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();saveInlineWatch(${rowNum});}">
+            <div id="inline-staff-suggest-${rowNum}" class="tag-suggest-box"></div>
+          </div>
+          <div class="inline-edit-actions">
+            <button type="button" class="btn-sm primary" onclick="saveInlineWatch(${rowNum})">💾 保存</button>
+            <button type="button" class="btn-sm" onclick="cancelInlineEdit()">キャンセル</button>
+            <button type="button" class="btn-sm" onclick="openDetailFromInline('watch', ${rowNum}, '${esc(item.id)}')">⚙️ 全項目を編集</button>
+          </div>
+        </div>`
+      : `${renderRelatedUrlBadges(item.relatedUrl)}${memoSnippet}`;
     return `
-      <div class="card watch-card list-card compact-card" id="wcard-${item.row}" onclick="onWatchCardTap(${item.row}, '${esc(item.id)}', event)">
+      <div class="card watch-card list-card compact-card" id="wcard-${rowNum}" onclick="onWatchCardTap(${rowNum}, '${esc(item.id)}', event)">
         <div class="card-head">
           <div class="card-title compact-title">${esc(cleanTitle)}</div>
           <span class="badge ${bClass}">${esc(item.status || '未設定')}</span>
@@ -564,8 +587,7 @@ function renderWatch() {
           ${stars ? `<span style="color:#f59e0b;font-weight:700;">${stars}</span>` : ''}
           ${item.platform ? `<span class="tag-pill">${esc(item.platform)}</span>` : ''}
         </div>
-        ${renderRelatedUrlBadges(item.relatedUrl)}
-        ${memoSnippet}
+        ${bodyAreaHtml}
       </div>`;
   }).join('');
 }
@@ -838,6 +860,12 @@ function openWatchModal() {
   if (typeof updateWatchFixedActionBarPosition === 'function') {
     updateWatchFixedActionBarPosition();
   }
+  if (typeof autoResizeTextarea === 'function') {
+    autoResizeTextarea(document.getElementById('w-memo'), 124);
+  }
+  if (typeof focusInputAtEnd === 'function') {
+    focusInputAtEnd(document.getElementById('w-title'));
+  }
 }
 
 function openEditWatchModal(row, id) {
@@ -886,6 +914,9 @@ function openEditWatchModal(row, id) {
   document.getElementById('modal-watch').classList.add('open');
   if (typeof updateWatchFixedActionBarPosition === 'function') {
     updateWatchFixedActionBarPosition();
+  }
+  if (typeof focusEditorBodyAtEnd === 'function') {
+    focusEditorBodyAtEnd(document.getElementById('w-memo'));
   }
 }
 
@@ -1055,7 +1086,7 @@ function renderWikiCandidateCards() {
   if (statusEl) {
     const qInfo = wikiPreviewState.cleanedTitle ? `検索語: 「${wikiPreviewState.cleanedTitle}」` : '';
     const hInfo = wikiPreviewState.extraHint ? `＋ヒント: 「${wikiPreviewState.extraHint}」` : '';
-    const modeNote = '感想メモ・ステータス・作成日・評価・既存関連URLは保護されます。';
+    const modeNote = '本文・ステータス・作成日・評価・既存関連URLは保護されます。';
     statusEl.textContent = qInfo ? `${qInfo}${hInfo} ／ ${modeNote}` : modeNote;
   }
 
