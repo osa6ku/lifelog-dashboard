@@ -436,7 +436,9 @@ async function loadThumbIntoImg(img, fid) {
     if (res && res.ok && res.dataUrl) {
       thumbMemCache[fid] = res.dataUrl;
       safeSessionSet(`thumb_${fid}`, res.dataUrl);
-      img.src = res.dataUrl;
+      if (!img.dataset || img.dataset.fileId === fid) {
+        img.src = res.dataUrl;
+      }
     }
   } catch (e) { /* ignore */ }
 }
@@ -525,9 +527,13 @@ function renderDiaryDetailView(d) {
     }
   }
   const timeLabel = d.time ? ` ${d.time}` : '';
+  const navHtml = typeof buildDetailNavControlsHtml === 'function'
+    ? buildDetailNavControlsHtml('diary', getVisibleDiaryList(), d)
+    : '';
   detailEl.innerHTML = `
     <div class="detail-topbar">
       <button type="button" class="btn-sm" onclick="closeDiaryDetailView()">← 一覧に戻る</button>
+      ${navHtml}
       <button type="button" class="btn-sm primary" onclick="openEditDiaryModal(${rowNum}, '${esc(d.id)}')">✏️ 編集</button>
     </div>
     <article class="card detail-card" onclick="onDetailContentTap('diary', ${rowNum}, '${esc(d.id)}', event)">
@@ -563,23 +569,47 @@ function renderDiaryDetailView(d) {
 
 function openDiaryDetailView(row, id, opts = {}) {
   const entry = diaryData.find(x => (row && Number(x.row) === Number(row)) || String(x.id) === String(id));
-  if (!entry) return;
+  if (!entry) return false;
+  if (typeof bumpDetailViewGeneration === 'function') bumpDetailViewGeneration();
+  const prevSavedY = (opts.preserveScrollY && activeDetailView && activeDetailView.type === 'diary')
+    ? Number(activeDetailView.scrollY || 0)
+    : undefined;
   const scrollY = opts.scrollY !== undefined
     ? Number(opts.scrollY)
-    : (typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0);
+    : (prevSavedY !== undefined
+      ? prevSavedY
+      : (typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0));
   activeDetailView = { type: 'diary', row: Number(entry.row || 0), id: String(entry.id || ''), scrollY };
   renderDiaryDetailView(entry);
   const listWrap = document.getElementById('diary-list-wrap');
   const detailEl = document.getElementById('diary-detail-view');
   if (listWrap) listWrap.style.display = 'none';
-  if (detailEl) detailEl.style.display = 'block';
+  if (detailEl) {
+    detailEl.style.display = 'block';
+    detailEl.scrollTop = 0;
+  }
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     window.scrollTo(0, 0);
   }
+  return true;
+}
+
+function navigateDiaryDetail(delta) {
+  if (!activeDetailView || activeDetailView.type !== 'diary') return false;
+  if (typeof isDetailNavigationLocked === 'function' && isDetailNavigationLocked()) return false;
+  const list = getVisibleDiaryList();
+  const curIdx = typeof findDetailArticleIndex === 'function'
+    ? findDetailArticleIndex(list, activeDetailView)
+    : -1;
+  const targetIdx = curIdx + Number(delta || 0);
+  if (curIdx < 0 || targetIdx < 0 || targetIdx >= list.length) return false;
+  const target = list[targetIdx];
+  return openDiaryDetailView(target.row, target.id, { preserveScrollY: true });
 }
 
 function closeDiaryDetailView(restoreScroll = true) {
   if (typeof destroyDetailDiaryMap === 'function') destroyDetailDiaryMap();
+  if (typeof bumpDetailViewGeneration === 'function') bumpDetailViewGeneration();
   const savedY = activeDetailView && activeDetailView.type === 'diary' ? Number(activeDetailView.scrollY || 0) : 0;
   if (activeDetailView && activeDetailView.type === 'diary') activeDetailView = null;
   const listWrap = document.getElementById('diary-list-wrap');
@@ -842,14 +872,19 @@ async function showMoreDiary() {
   }
 }
 
-function renderDiary() {
+function getVisibleDiaryList() {
   const sortMode = document.getElementById('diary-sort')?.value || 'desc';
-  const list = [...diaryData].sort((a, b) => {
+  return [...diaryData].sort((a, b) => {
     if (sortMode === 'asc') {
       return String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.row || 0) - Number(b.row || 0));
     }
     return String(b.date || '').localeCompare(String(a.date || '')) || (Number(b.row || 0) - Number(a.row || 0));
   });
+}
+
+function renderDiary() {
+  const sortMode = document.getElementById('diary-sort')?.value || 'desc';
+  const list = getVisibleDiaryList();
   const sliced = list.slice(0, diaryDisplayLimit);
   const totalLabel = diaryTotalCount > 0 ? diaryTotalCount : list.length;
   const filtLabel = diaryFilteredCount > 0 ? diaryFilteredCount : list.length;

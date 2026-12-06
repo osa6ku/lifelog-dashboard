@@ -335,9 +335,13 @@ function renderWatchDetailView(item) {
     : '';
   const rowNum = Number(item.row || 0);
   const updatedLabel = formatWatchUpdatedAtLabel(item.updatedAt);
+  const navHtml = typeof buildDetailNavControlsHtml === 'function'
+    ? buildDetailNavControlsHtml('watch', getVisibleWatchList(), item)
+    : '';
   detailEl.innerHTML = `
     <div class="detail-topbar">
       <button type="button" class="btn-sm" onclick="closeWatchDetailView()">← 一覧に戻る</button>
+      ${navHtml}
       <div style="display:flex;gap:6px;align-items:center;">
         <button type="button" class="btn-sm" onclick="openWikiPreviewModal(${rowNum}, '${esc(item.id)}')">🌐 Wikipedia補完</button>
         <button type="button" class="btn-sm primary" onclick="openEditWatchModal(${rowNum}, '${esc(item.id)}')">✏️ 編集</button>
@@ -368,22 +372,46 @@ function renderWatchDetailView(item) {
 
 function openWatchDetailView(row, id, opts = {}) {
   const item = watchData.find(x => (row && Number(x.row) === Number(row)) || String(x.id) === String(id));
-  if (!item) return;
+  if (!item) return false;
+  if (typeof bumpDetailViewGeneration === 'function') bumpDetailViewGeneration();
+  const prevSavedY = (opts.preserveScrollY && activeDetailView && activeDetailView.type === 'watch')
+    ? Number(activeDetailView.scrollY || 0)
+    : undefined;
   const scrollY = opts.scrollY !== undefined
     ? Number(opts.scrollY)
-    : (typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0);
+    : (prevSavedY !== undefined
+      ? prevSavedY
+      : (typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0));
   activeDetailView = { type: 'watch', row: Number(item.row || 0), id: String(item.id || ''), scrollY };
   renderWatchDetailView(item);
   const listWrap = document.getElementById('watch-list-wrap');
   const detailEl = document.getElementById('watch-detail-view');
   if (listWrap) listWrap.style.display = 'none';
-  if (detailEl) detailEl.style.display = 'block';
+  if (detailEl) {
+    detailEl.style.display = 'block';
+    detailEl.scrollTop = 0;
+  }
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     window.scrollTo(0, 0);
   }
+  return true;
+}
+
+function navigateWatchDetail(delta) {
+  if (!activeDetailView || activeDetailView.type !== 'watch') return false;
+  if (typeof isDetailNavigationLocked === 'function' && isDetailNavigationLocked()) return false;
+  const list = getVisibleWatchList();
+  const curIdx = typeof findDetailArticleIndex === 'function'
+    ? findDetailArticleIndex(list, activeDetailView)
+    : -1;
+  const targetIdx = curIdx + Number(delta || 0);
+  if (curIdx < 0 || targetIdx < 0 || targetIdx >= list.length) return false;
+  const target = list[targetIdx];
+  return openWatchDetailView(target.row, target.id, { preserveScrollY: true });
 }
 
 function closeWatchDetailView(restoreScroll = true) {
+  if (typeof bumpDetailViewGeneration === 'function') bumpDetailViewGeneration();
   const savedY = activeDetailView && activeDetailView.type === 'watch' ? Number(activeDetailView.scrollY || 0) : 0;
   if (activeDetailView && activeDetailView.type === 'watch') activeDetailView = null;
   const listWrap = document.getElementById('watch-list-wrap');
@@ -582,10 +610,10 @@ function hasUnsavedWatchModalChanges() {
   return captureWatchModalState() !== watchEditSnapshot;
 }
 
-function renderWatch() {
+function getVisibleWatchList() {
   const q = document.getElementById('watch-search').value.trim().toLowerCase();
   const sortMode = document.getElementById('watch-sort').value || 'updated_desc';
-  let list = watchData.filter(item => {
+  const list = watchData.filter(item => {
     if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
     if (catFilter !== 'ALL' && item.category !== catFilter) return false;
     if (platFilter !== 'ALL' && !item.platform.includes(platFilter)) return false;
@@ -597,6 +625,12 @@ function renderWatch() {
     return true;
   });
   sortWatchList(list, sortMode);
+  return list;
+}
+
+function renderWatch() {
+  const q = document.getElementById('watch-search').value.trim().toLowerCase();
+  const list = getVisibleWatchList();
   const sliced = list.slice(0, watchDisplayLimit);
   const totalLabel = watchTotalCount > 0 ? watchTotalCount : watchData.length;
   document.getElementById('watch-count').textContent = `表示中: ${sliced.length}件 / 該当${Math.max(list.length, watchFilteredCount && (q || watchPeriodFilter || statusFilter !== '進行中') ? watchFilteredCount : list.length)}件（DB全${totalLabel}件）`;
@@ -1390,6 +1424,8 @@ async function fetchWikiCandidatesForModal_(extraHint) {
   }
   if (bodyEl) bodyEl.innerHTML = '<div class="wiki-empty">🔍 候補を取得しています...</div>';
 
+  const reqId = String(item.id || '');
+  const reqGen = typeof detailViewGeneration === 'number' ? detailViewGeneration : 0;
   try {
     const res = await searchWatchWikiCandidatesApi({
       row: item.row,
@@ -1403,12 +1439,22 @@ async function fetchWikiCandidatesForModal_(extraHint) {
       watchDate: item.watchDate,
       extraHint: hintStr,
     });
+    if ((typeof detailViewGeneration === 'number' && detailViewGeneration !== reqGen)
+        || !wikiPreviewState.item
+        || String(wikiPreviewState.item.id || '') !== reqId) {
+      return;
+    }
     if (!res || !res.ok) throw new Error((res && res.error) || '候補検索に失敗しました');
     wikiPreviewState.candidates = Array.isArray(res.candidates) ? res.candidates : [];
     wikiPreviewState.cleanedTitle = res.queryTitle || res.cleanedTitle || '';
     wikiPreviewState.loading = false;
     renderWikiCandidateCards();
   } catch (err) {
+    if ((typeof detailViewGeneration === 'number' && detailViewGeneration !== reqGen)
+        || !wikiPreviewState.item
+        || String(wikiPreviewState.item.id || '') !== reqId) {
+      return;
+    }
     wikiPreviewState.loading = false;
     if (statusEl) statusEl.textContent = '候補の取得に失敗しました（DBは変更されていません）';
     if (bodyEl) bodyEl.innerHTML = `<div class="wiki-empty">エラー: ${esc(err.message || String(err))}</div>`;

@@ -1003,3 +1003,47 @@
       opacity: 0.48;
       cursor: not-allowed;
     }
+
+    /* 3-74: 詳細ビュー前後記事移動UI（最小タップ領域44x44px） */
+    .detail-topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .detail-nav-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .detail-nav-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 6px 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #1f2937;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      line-height: 1;
+    }
+    .detail-nav-btn:hover:not(:disabled) {
+      background: #f3f4f6;
+      border-color: #9ca3af;
+    }
+    .detail-nav-pos {
+      font-size: 12px;
+      font-weight: 600;
+      color: #6b7280;
+      min-width: 44px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }

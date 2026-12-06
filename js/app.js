@@ -268,6 +268,7 @@ window.onload = () => {
   installImeCompositionTracker();
   installDiaryKeyboardViewportTracker();
   installImageGalleryListeners();
+  installDetailArticleKeyListener();
   if (typeof installDiaryAutoDraftListeners === 'function') {
     installDiaryAutoDraftListeners();
   }
@@ -817,8 +818,119 @@ function closeModals(force = false) {
   }
   document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
   if (typeof syncDetailMapModalOcclusion === 'function') syncDetailMapModalOcclusion();
+  if (typeof syncActiveDetailNavButtons === 'function') syncActiveDetailNavButtons();
   if (typeof updateAllFixedActionBarPositions === 'function') {
     updateAllFixedActionBarPositions();
   }
+}
+
+// ============================================================
+// 3-74: 詳細ビュー前後記事移動UI・世代管理・PCキーボード制御
+// ============================================================
+let detailViewGeneration = 0;
+
+function bumpDetailViewGeneration() {
+  detailViewGeneration++;
+  return detailViewGeneration;
+}
+
+function isDetailNavigationLocked() {
+  if (typeof activeInlineEdit !== 'undefined' && activeInlineEdit !== null) return true;
+  if (typeof document === 'undefined') return false;
+  const dModal = document.getElementById('modal-diary');
+  const wModal = document.getElementById('modal-watch');
+  if (dModal && dModal.classList && dModal.classList.contains('open')) return true;
+  if (wModal && wModal.classList && wModal.classList.contains('open')) return true;
+  return false;
+}
+
+function findDetailArticleIndex(list, currentItem) {
+  if (!Array.isArray(list) || !currentItem) return -1;
+  const rowNum = Number(currentItem.row || 0);
+  const idStr = String(currentItem.id || '');
+  return list.findIndex(x => (rowNum > 0 && Number(x.row) === rowNum) || (idStr && String(x.id) === idStr));
+}
+
+function buildDetailNavControlsHtml(type, list, currentItem) {
+  const arr = Array.isArray(list) ? list : [];
+  const idx = findDetailArticleIndex(arr, currentItem);
+  const total = arr.length;
+  const locked = isDetailNavigationLocked();
+  const prevDisabled = locked || idx <= 0;
+  const nextDisabled = locked || idx < 0 || idx >= total - 1;
+  const prevTitle = idx > 0
+    ? sanitizeDisplayText(arr[idx - 1].title || arr[idx - 1].date || '前の記事')
+    : '前の記事はありません';
+  const nextTitle = (idx >= 0 && idx < total - 1)
+    ? sanitizeDisplayText(arr[idx + 1].title || arr[idx + 1].date || '次の記事')
+    : '次の記事はありません';
+  const posLabel = idx >= 0 ? `${idx + 1} / ${total}` : `- / ${total}`;
+  const fnName = type === 'diary' ? 'navigateDiaryDetail' : 'navigateWatchDetail';
+  return `<div class="detail-nav-group" role="navigation" aria-label="前後記事移動">
+    <button type="button" class="detail-nav-btn" id="${type}-detail-prev" onclick="${fnName}(-1)" ${prevDisabled ? 'disabled' : ''} title="前へ: ${esc(prevTitle)}" aria-label="前の記事へ">‹ 前へ</button>
+    <span class="detail-nav-pos" id="${type}-detail-pos">${posLabel}</span>
+    <button type="button" class="detail-nav-btn" id="${type}-detail-next" onclick="${fnName}(1)" ${nextDisabled ? 'disabled' : ''} title="次へ: ${esc(nextTitle)}" aria-label="次の記事へ">次へ ›</button>
+  </div>`;
+}
+
+function syncActiveDetailNavButtons() {
+  if (typeof activeDetailView === 'undefined' || !activeDetailView) return;
+  const type = activeDetailView.type;
+  if (type !== 'diary' && type !== 'watch') return;
+  const prevBtn = document.getElementById(`${type}-detail-prev`);
+  const nextBtn = document.getElementById(`${type}-detail-next`);
+  if (!prevBtn || !nextBtn) return;
+  const list = type === 'diary'
+    ? (typeof getVisibleDiaryList === 'function' ? getVisibleDiaryList() : [])
+    : (typeof getVisibleWatchList === 'function' ? getVisibleWatchList() : []);
+  const idx = findDetailArticleIndex(list, activeDetailView);
+  const locked = isDetailNavigationLocked();
+  prevBtn.disabled = locked || idx <= 0;
+  nextBtn.disabled = locked || idx < 0 || idx >= list.length - 1;
+}
+
+function isTopLevelDetailViewForKeyNav() {
+  if (typeof activeDetailView === 'undefined' || !activeDetailView) return false;
+  if (activeDetailView.type !== 'diary' && activeDetailView.type !== 'watch') return false;
+  if (typeof isImageGalleryOpen === 'function' && isImageGalleryOpen()) return false;
+  if (typeof isExpandedDiaryMapOpen === 'function' && isExpandedDiaryMapOpen()) return false;
+  if (typeof document !== 'undefined') {
+    if (typeof document.querySelectorAll === 'function' && document.querySelectorAll('.modal-backdrop.open').length > 0) {
+      return false;
+    }
+    const modalIds = [
+      'modal-image', 'modal-diary-map', 'modal-conflict',
+      'modal-diary', 'modal-watch', 'modal-wiki-candidates',
+      'modal-cross-search', 'modal-changelog', 'modal-osm-register', 'modal-watch-tags',
+    ];
+    for (const id of modalIds) {
+      const el = document.getElementById(id);
+      if (el && el.classList && el.classList.contains('open')) return false;
+    }
+  }
+  if (isDetailNavigationLocked()) return false;
+  return true;
+}
+
+function handleDetailArticleKeydown(e) {
+  if (!e || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const active = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : null;
+  if (isEditableFocusTarget(e.target) || isEditableFocusTarget(active)) return;
+  if (!isTopLevelDetailViewForKeyNav()) return;
+  if (typeof e.preventDefault === 'function') e.preventDefault();
+  const delta = e.key === 'ArrowLeft' ? -1 : 1;
+  if (activeDetailView.type === 'diary' && typeof navigateDiaryDetail === 'function') {
+    navigateDiaryDetail(delta);
+  } else if (activeDetailView.type === 'watch' && typeof navigateWatchDetail === 'function') {
+    navigateWatchDetail(delta);
+  }
+}
+
+let detailArticleKeyListenerInstalled = false;
+function installDetailArticleKeyListener() {
+  if (detailArticleKeyListenerInstalled || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+  detailArticleKeyListenerInstalled = true;
+  document.addEventListener('keydown', handleDetailArticleKeydown);
 }
 
