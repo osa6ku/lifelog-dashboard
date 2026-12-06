@@ -608,6 +608,7 @@ async function openImagePreview(fid, driveUrl, opts = {}) {
 
   const modal = document.getElementById('modal-image');
   if (modal && modal.classList) modal.classList.add('open');
+  if (typeof syncDetailMapModalOcclusion === 'function') syncDetailMapModalOcclusion();
   await renderImageGallerySlide(initialIndex);
 }
 
@@ -618,6 +619,7 @@ function closeImagePreviewModal() {
   if (modal && modal.classList) modal.classList.remove('open');
   const loadingEl = document.getElementById('preview-loading');
   if (loadingEl && loadingEl.style) loadingEl.style.display = 'none';
+  if (typeof syncDetailMapModalOcclusion === 'function') syncDetailMapModalOcclusion();
 }
 
 function onImageModalBackdropClick(event) {
@@ -798,6 +800,7 @@ function closeModals(force = false) {
     clearPendingOsmQueueItems();
   }
   document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
+  if (typeof syncDetailMapModalOcclusion === 'function') syncDetailMapModalOcclusion();
   if (typeof updateAllFixedActionBarPositions === 'function') {
     updateAllFixedActionBarPositions();
   }

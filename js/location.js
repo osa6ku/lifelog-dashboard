@@ -1867,11 +1867,106 @@ async function confirmOsmRegisterModal() {
 const DIARY_MAP_SINGLE_ZOOM = 15;
 const DIARY_MAP_FIT_MAX_ZOOM = 17;
 const DIARY_MAP_OVERLAP_RADIUS_DEG = 0.00018;
+const DETAIL_MAP_TAP_MAX_MOVE_PX = 10;
 
 let detailDiaryMapInstance = null;
 let galleryDiaryMapInstance = null;
 let expandedDiaryMapInstance = null;
 let expandedDiaryMapMarkers = [];
+let detailMapTouchState = {
+  active: false,
+  startX: 0,
+  startY: 0,
+  moved: false,
+  multiTouch: false,
+  suppressClickUntil: 0,
+};
+
+function isDetailMapTapGesture({ startX, startY, endX, endY, moved, multiTouch }) {
+  if (moved || multiTouch) return false;
+  const dx = Number(endX) - Number(startX);
+  const dy = Number(endY) - Number(startY);
+  return Math.hypot(dx, dy) <= DETAIL_MAP_TAP_MAX_MOVE_PX;
+}
+
+function syncDetailMapModalOcclusion() {
+  if (typeof document === 'undefined') return false;
+  const wrap = document.getElementById('diary-detail-map-wrap');
+  const galleryOpen = typeof isImageGalleryOpen === 'function' && isImageGalleryOpen();
+  const expandedOpen = isExpandedDiaryMapOpen();
+  const shouldOcclude = Boolean(galleryOpen || expandedOpen);
+  if (wrap && wrap.classList && typeof wrap.classList.toggle === 'function') {
+    const wasOccluded = wrap.classList.contains('is-occluded-by-modal');
+    wrap.classList.toggle('is-occluded-by-modal', shouldOcclude);
+    if (wasOccluded && !shouldOcclude && detailDiaryMapInstance && !detailDiaryMapInstance._destroyed && typeof detailDiaryMapInstance.invalidateSize === 'function') {
+      detailDiaryMapInstance.invalidateSize({ pan: false });
+    }
+  }
+  return shouldOcclude;
+}
+
+function bindDetailDiaryMapTapHandlers(wrapEl, rowNum, diaryId) {
+  if (!wrapEl || typeof wrapEl.addEventListener !== 'function') return;
+  wrapEl.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length !== 1) {
+      detailMapTouchState.active = false;
+      detailMapTouchState.multiTouch = true;
+      detailMapTouchState.moved = true;
+      return;
+    }
+    const t = e.touches[0];
+    detailMapTouchState.active = true;
+    detailMapTouchState.startX = t.clientX;
+    detailMapTouchState.startY = t.clientY;
+    detailMapTouchState.moved = false;
+    detailMapTouchState.multiTouch = false;
+  }, { passive: true });
+
+  wrapEl.addEventListener('touchmove', (e) => {
+    if (!detailMapTouchState.active) return;
+    if (!e.touches || e.touches.length !== 1) {
+      detailMapTouchState.multiTouch = true;
+      detailMapTouchState.moved = true;
+      return;
+    }
+    const t = e.touches[0];
+    const dist = Math.hypot(t.clientX - detailMapTouchState.startX, t.clientY - detailMapTouchState.startY);
+    if (dist > DETAIL_MAP_TAP_MAX_MOVE_PX) {
+      detailMapTouchState.moved = true;
+    }
+  }, { passive: true });
+
+  wrapEl.addEventListener('touchend', (e) => {
+    if (!detailMapTouchState.active) return;
+    const t = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : { clientX: detailMapTouchState.startX, clientY: detailMapTouchState.startY };
+    const isTap = isDetailMapTapGesture({
+      startX: detailMapTouchState.startX,
+      startY: detailMapTouchState.startY,
+      endX: t.clientX,
+      endY: t.clientY,
+      moved: detailMapTouchState.moved,
+      multiTouch: detailMapTouchState.multiTouch,
+    });
+    detailMapTouchState.active = false;
+    detailMapTouchState.suppressClickUntil = Date.now() + 450;
+    if (isTap) {
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (e.cancelable && typeof e.preventDefault === 'function') e.preventDefault();
+      openExpandedDiaryMapByDiary(rowNum, diaryId);
+    }
+  }, { passive: false });
+
+  wrapEl.addEventListener('touchcancel', () => {
+    detailMapTouchState.active = false;
+    detailMapTouchState.moved = true;
+  }, { passive: true });
+}
+
+function onDetailDiaryMapClick(event, rowNum, diaryId) {
+  if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+  if (Date.now() < detailMapTouchState.suppressClickUntil) return false;
+  return openExpandedDiaryMapByDiary(rowNum, diaryId);
+}
 
 function extractMappableDiaryLocations(entry) {
   if (!entry) return [];
@@ -2109,6 +2204,7 @@ function openExpandedDiaryMapModal({ title, points }) {
   if (modal && modal.classList) {
     modal.classList.add('open');
   }
+  syncDetailMapModalOcclusion();
   const mounted = mountDiaryLeafletMap(canvasEl, validPoints, {
     interactive: true,
     fallbackEl,
@@ -2146,6 +2242,7 @@ function closeExpandedDiaryMapModal() {
   destroyExpandedDiaryMap();
   const modal = document.getElementById('modal-diary-map');
   if (modal && modal.classList) modal.classList.remove('open');
+  syncDetailMapModalOcclusion();
 }
 
 function onExpandedDiaryMapBackdropClick(event) {

@@ -374,10 +374,10 @@ function renderDiaryDetailView(d) {
   const rowNum = Number(d.row || 0);
   const mappableLocs = typeof extractMappableDiaryLocations === 'function' ? extractMappableDiaryLocations(d) : coordLocs;
   const detailMapHtml = mappableLocs.length > 0
-    ? `<div class="diary-detail-map-wrap" id="diary-detail-map-wrap" onclick="event.stopPropagation(); openExpandedDiaryMapByDiary(${rowNum}, '${esc(d.id)}')">
+    ? `<div class="diary-detail-map-wrap" id="diary-detail-map-wrap" onclick="onDetailDiaryMapClick(event, ${rowNum}, '${esc(d.id)}')">
         <div id="diary-detail-map-canvas" class="diary-detail-map-canvas"></div>
         <div id="diary-detail-map-fallback" class="diary-map-fallback" style="display:none;"></div>
-        <button type="button" class="diary-detail-map-expand-btn" onclick="event.stopPropagation(); openExpandedDiaryMapByDiary(${rowNum}, '${esc(d.id)}')">🔍 地図を拡大</button>
+        <button type="button" class="diary-detail-map-expand-btn" onclick="onDetailDiaryMapClick(event, ${rowNum}, '${esc(d.id)}')">🔍 地図を拡大</button>
       </div>`
     : '';
   const mediaHtml = ids.length > 0
@@ -418,6 +418,12 @@ function renderDiaryDetailView(d) {
       document.getElementById('diary-detail-map-fallback'),
       d
     );
+    if (typeof bindDetailDiaryMapTapHandlers === 'function') {
+      bindDetailDiaryMapTapHandlers(document.getElementById('diary-detail-map-wrap'), rowNum, d.id);
+    }
+    if (typeof syncDetailMapModalOcclusion === 'function') {
+      syncDetailMapModalOcclusion();
+    }
   }
   ensureThumbObserver();
   if (typeof detailEl.querySelectorAll === 'function') {

@@ -1,7 +1,16 @@
 {
-  "version": "v1.50.0",
-  "updatedAt": "2026-12-06T13:28:00+09:00",
+  "version": "v1.50.1",
+  "updatedAt": "2026-12-06T13:48:00+09:00",
   "history": [
+    {
+      "version": "v1.50.1",
+      "date": "2026-12-06",
+      "title": "日記詳細埋め込み地図の1タップ拡大修正・z-index貫通防止（ホットフィックス）",
+      "items": [
+        "日記詳細埋め込み地図コンテナ（.diary-detail-map-wrap）へ isolation: isolate; z-index: 0 を適用し、さらに画像ギャラリー（#modal-image / z-index: 65）や拡大地図モーダル（#modal-diary-map / z-index: 85）表示中は詳細地図コンテナを visibility: hidden; pointer-events: none で二重防御して裏側ボタンの貫通・二重表示を完全解消（閉鎖復帰時は invalidateSize() で白紙・ズレ防止）（3-72b）",
+        "埋め込み地図上の Leaflet 子要素の pointer-events を完全遮断し、移動量10px以内のタップのみを判定する専用タッチハンドラ（bindDetailDiaryMapTapHandlers / isDetailMapTapGesture）を実装して Pixel/iPhone/Mac いずれでも1タップで確実に拡大地図が開き、縦スクロール操作では誤起動しないよう修正（3-72b）"
+      ]
+    },
     {
       "version": "v1.50.0",
       "date": "2026-12-06",

@@ -357,3 +357,88 @@ test('3-72 Single-point fixed zoom 15 vs multi-point fitBounds(maxZoom:17) + das
   ctx.destroyDiaryLeafletMap(multi.map);
   assert.equal(multi.map.removed, true);
 });
+
+test('3-72b Stacking isolation, modal occlusion double-defense with invalidateSize on return, 1-tap open, and vertical scroll mis-tap guard', async () => {
+  const css = fs.readFileSync(path.join(REPO, 'css/style.css'), 'utf8');
+  assert.ok(/\.diary-detail-map-wrap\s*\{[\s\S]*?z-index:\s*0;[\s\S]*?isolation:\s*isolate;/.test(css), '.diary-detail-map-wrap must isolate stacking context');
+  assert.ok(/\.diary-detail-map-wrap\.is-occluded-by-modal\s*\{[\s\S]*?visibility:\s*hidden;[\s\S]*?pointer-events:\s*none;/.test(css));
+  assert.ok(/\.diary-detail-map-canvas\s*\*[\s\S]*?pointer-events:\s*none\s*!important;/.test(css));
+  assert.ok(!/\.diary-detail-map-expand-btn:hover/.test(css), 'expand button must not depend on :hover');
+  assert.ok(/#modal-image\s*\{[^}]*z-index:\s*65;/.test(css));
+  assert.ok(/#modal-diary-map\s*\{[^}]*z-index:\s*85;/.test(css));
+
+  const { ctx, mockL } = createMapTestEnv();
+  const wrapListeners = {};
+  const mapWrap = ctx.document.getElementById('diary-detail-map-wrap');
+  mapWrap.addEventListener = (type, fn, opts) => { wrapListeners[type] = { fn, opts }; };
+
+  const diary = {
+    row: 12,
+    id: 'd12',
+    date: '2026-12-06',
+    weekday: '日',
+    title: 'Pixel検証日記',
+    body: '本文テスト',
+    locations: [
+      { name: '自宅', lat: 35.70107, lng: 139.7795 },
+      { name: '会社', lat: 35.69928, lng: 139.77215 },
+    ],
+    imageIds: ['ph1'],
+    imageUrls: ['https://example.com/ph1'],
+  };
+  vm.runInContext(`diaryData = ${JSON.stringify([diary])};`, ctx);
+
+  // Render detail view -> mounts detail map and binds touch handlers
+  ctx.renderDiaryDetailView(diary);
+  const detailMap = mockL.createdMaps[0];
+  assert.equal(mapWrap.classList.contains('is-occluded-by-modal'), false);
+  assert.equal(typeof wrapListeners.touchstart?.fn, 'function');
+  assert.equal(typeof wrapListeners.touchend?.fn, 'function');
+
+  // 1) Pure tap vs scroll evaluation
+  assert.equal(ctx.isDetailMapTapGesture({ startX: 100, startY: 200, endX: 103, endY: 204, moved: false, multiTouch: false }), true);
+  assert.equal(ctx.isDetailMapTapGesture({ startX: 100, startY: 200, endX: 100, endY: 240, moved: true, multiTouch: false }), false);
+  assert.equal(ctx.isDetailMapTapGesture({ startX: 100, startY: 200, endX: 100, endY: 200, moved: false, multiTouch: true }), false);
+
+  // 2) Vertical scroll swipe on embedded map MUST NOT open expanded map modal
+  wrapListeners.touchstart.fn({ touches: [{ clientX: 180, clientY: 320 }] });
+  wrapListeners.touchmove.fn({ touches: [{ clientX: 182, clientY: 270 }] });
+  wrapListeners.touchend.fn({ changedTouches: [{ clientX: 182, clientY: 270 }] });
+  assert.equal(ctx.document.getElementById('modal-diary-map').classList.contains('open'), false, 'vertical scroll on detail map must not open modal');
+
+  // 3) Single tap (<= 10px move) on embedded map opens #modal-diary-map on 1st tap & occludes detail map
+  let endPrevented = false;
+  wrapListeners.touchstart.fn({ touches: [{ clientX: 180, clientY: 320 }] });
+  wrapListeners.touchmove.fn({ touches: [{ clientX: 182, clientY: 322 }] });
+  wrapListeners.touchend.fn({
+    changedTouches: [{ clientX: 182, clientY: 322 }],
+    cancelable: true,
+    preventDefault() { endPrevented = true; },
+    stopPropagation() {},
+  });
+  assert.equal(endPrevented, true);
+  assert.equal(ctx.document.getElementById('modal-diary-map').classList.contains('open'), true, '1-tap must immediately open #modal-diary-map');
+  assert.equal(mapWrap.classList.contains('is-occluded-by-modal'), true, 'detail map wrap must be occluded while #modal-diary-map is open');
+
+  // Trailing synthetic click right after touchend is suppressed (no double-open)
+  assert.equal(ctx.onDetailDiaryMapClick({ stopPropagation() {} }, 12, 'd12'), false);
+
+  // Closing #modal-diary-map restores detail map visibility & calls invalidateSize() so tiles never blank/shift
+  const prevInvCount = detailMap.invalidateCount;
+  ctx.closeExpandedDiaryMapModal();
+  assert.equal(mapWrap.classList.contains('is-occluded-by-modal'), false);
+  assert.equal(detailMap.invalidateCount, prevInvCount + 1, 'returning from modal must call detailMap.invalidateSize()');
+
+  // 4) Opening gallery & stepping to map slide occludes detail map wrap (no duplicate button bleed-through)
+  await ctx.openDiaryImageGallery(12, 'd12', 0, 'ph1', 'https://example.com/ph1');
+  assert.equal(mapWrap.classList.contains('is-occluded-by-modal'), true, 'detail map wrap must be occluded while #modal-image is open');
+  ctx.stepImageGallery(1);
+  assert.equal(ctx.document.getElementById('preview-map-wrap').style.display, 'block');
+  assert.equal(mapWrap.classList.contains('is-occluded-by-modal'), true);
+
+  // Closing gallery restores detail map wrap cleanly
+  const invBeforeGalleryClose = detailMap.invalidateCount;
+  ctx.closeImagePreviewModal();
+  assert.equal(mapWrap.classList.contains('is-occluded-by-modal'), false);
+  assert.equal(detailMap.invalidateCount, invBeforeGalleryClose + 1);
+});
