@@ -371,7 +371,7 @@ function renderDiaryDetailView(d) {
     ? `<div class="meta-row">${locs.map(l => renderDiaryLocationBadgeHtml(l, { compact: false, diaryId: d.id, diaryDate: d.date, diaryRow: d.row })).join('')}${mapLinkHtml}</div>`
     : '';
   const mediaHtml = ids.length > 0
-    ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openImagePreview('${esc(fid)}','${esc(urls[i] || '')}')">`).join('')}</div>`
+    ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openDiaryImageGallery(${Number(d.row || 0)}, '${esc(d.id || '')}', ${i}, '${esc(fid)}', '${esc(urls[i] || '')}')">`).join('')}</div>`
     : (urls.length > 0 ? `<div class="meta-row" style="margin-top:8px;">${urls.map((u, i) => `<a class="q-link" target="_blank" href="${esc(u)}">📷 写真${i + 1}</a>`).join('')}</div>` : '');
 
   const dayMeals = mealData.filter(m => m.date === d.date).sort((a, b) => (MEAL_ORDER[a.mealType] || 9) - (MEAL_ORDER[b.mealType] || 9));
@@ -616,7 +616,7 @@ function buildDiaryCardHtml(d) {
   const photoBadgeHtml = photoCount > 0 ? `<span class="compact-photo-badge">📷${photoCount}</span>` : '';
 
   const mediaHtml = ids.length > 0
-    ? `<div class="thumb-strip compact-thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img compact" data-file-id="${esc(fid)}" src="${placeholder}" alt="写真${i + 1}" onclick="event.stopPropagation(); openImagePreview('${esc(fid)}','${esc(urls[i] || '')}')">`).join('')}</div>`
+    ? `<div class="thumb-strip compact-thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img compact" data-file-id="${esc(fid)}" src="${placeholder}" alt="写真${i + 1}" onclick="event.stopPropagation(); openDiaryImageGallery(${Number(d.row || 0)}, '${esc(d.id || '')}', ${i}, '${esc(fid)}', '${esc(urls[i] || '')}')">`).join('')}</div>`
     : (urls.length > 0 ? `<div class="meta-row compact-meta">${urls.map((u, i) => `<a class="q-link" target="_blank" href="${esc(u)}">📷 写真${i + 1}</a>`).join('')}</div>` : '');
 
   const dayMeals = mealData.filter(m => m.date === d.date).sort((a, b) => (MEAL_ORDER[a.mealType] || 9) - (MEAL_ORDER[b.mealType] || 9));

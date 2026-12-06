@@ -34,7 +34,7 @@ const SWIPE_EDGE_GUARD_PX = 28;
 
 function isSwipeGuardExcludedTarget(target) {
   if (!target || typeof target.closest !== 'function') return false;
-  return Boolean(target.closest('input, textarea, select, [contenteditable="true"], .allow-x-scroll, .bottom-nav'));
+  return Boolean(target.closest('input, textarea, select, [contenteditable="true"], .allow-x-scroll, .bottom-nav, #modal-image.open'));
 }
 
 function isSwipeEdgeStart(clientX, innerWidth, isExcluded) {
@@ -102,6 +102,7 @@ function installNavigationSwipeGuard() {
 
   document.addEventListener('touchmove', (e) => {
     if (!e.touches || e.touches.length !== 1) return;
+    if (typeof isImageGalleryOpen === 'function' && isImageGalleryOpen()) return;
     const t = e.touches[0];
     const innerWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
     const shouldBlock = shouldPreventSwipeGesture({
@@ -265,6 +266,7 @@ window.onload = () => {
   installUnsavedDiaryBeforeUnloadGuard();
   installImeCompositionTracker();
   installDiaryKeyboardViewportTracker();
+  installImageGalleryListeners();
   if (typeof installDiaryAutoDraftListeners === 'function') {
     installDiaryAutoDraftListeners();
   }
@@ -358,15 +360,351 @@ function switchTab(tab, opts = {}) {
 }
 
 
-async function openImagePreview(fid, driveUrl) {
+const GALLERY_SWIPE_MIN_PX = 48;
+const GALLERY_SWIPE_CLICK_SUPPRESS_MS = 400;
+const fullImageMemCache = {};
+const fullImageInflight = new Map();
+let imageGalleryState = {
+  items: [],
+  index: 0,
+  renderSeq: 0,
+  suppressBackdropClickUntil: 0,
+};
+
+function isImageGalleryOpen() {
+  if (typeof document === 'undefined') return false;
+  const modal = document.getElementById('modal-image');
+  return Boolean(modal && modal.classList && modal.classList.contains('open'));
+}
+
+function buildDiaryGalleryItems(entry) {
+  if (!entry) return [];
+  const ids = Array.isArray(entry.imageIds) ? entry.imageIds : [];
+  const urls = Array.isArray(entry.imageUrls) ? entry.imageUrls : [];
+  const out = [];
+  ids.forEach((rawId, idx) => {
+    const fileId = String(rawId || '').trim();
+    if (!fileId) return;
+    const driveUrl = String(urls[idx] || '').trim() || `https://drive.google.com/file/d/${fileId}/view`;
+    out.push({
+      type: 'photo',
+      fileId,
+      driveUrl,
+      alt: `写真${idx + 1}`,
+    });
+  });
+  return out;
+}
+
+function fetchFullImageDataUrl(fileId) {
+  const fid = String(fileId || '').trim();
+  if (!fid) return Promise.resolve('');
+  if (fullImageMemCache[fid]) return Promise.resolve(fullImageMemCache[fid]);
+  if (fullImageInflight.has(fid)) return fullImageInflight.get(fid);
+  const p = apiGet({ api: 'thumb', id: fid, full: '1' })
+    .then((res) => {
+      if (res && res.ok && res.dataUrl) {
+        fullImageMemCache[fid] = res.dataUrl;
+        return res.dataUrl;
+      }
+      return '';
+    })
+    .catch(() => '')
+    .finally(() => {
+      fullImageInflight.delete(fid);
+    });
+  fullImageInflight.set(fid, p);
+  return p;
+}
+
+function preloadAdjacentGallerySlides(centerIndex) {
+  const items = imageGalleryState.items || [];
+  [centerIndex - 1, centerIndex + 1].forEach((idx) => {
+    if (idx < 0 || idx >= items.length) return;
+    const item = items[idx];
+    if (!item || item.type !== 'photo' || !item.fileId) return;
+    if (fullImageMemCache[item.fileId]) return;
+    fetchFullImageDataUrl(item.fileId);
+  });
+}
+
+function updateImageGalleryNavUi() {
+  const total = imageGalleryState.items.length;
+  const idx = imageGalleryState.index;
+  const multi = total > 1;
+  const counterEl = document.getElementById('preview-counter');
+  const prevBtn = document.getElementById('btn-preview-prev');
+  const nextBtn = document.getElementById('btn-preview-next');
+  if (counterEl) {
+    counterEl.style.display = multi ? 'inline-block' : 'none';
+    counterEl.textContent = multi ? `${idx + 1} / ${total}` : '';
+  }
+  if (prevBtn) {
+    const atStart = idx <= 0;
+    prevBtn.style.display = multi ? 'inline-flex' : 'none';
+    prevBtn.disabled = !multi || atStart;
+    if (prevBtn.classList && typeof prevBtn.classList.toggle === 'function') {
+      prevBtn.classList.toggle('is-edge-disabled', !multi || atStart);
+    }
+    if (typeof prevBtn.setAttribute === 'function') {
+      prevBtn.setAttribute('aria-disabled', (!multi || atStart) ? 'true' : 'false');
+    }
+  }
+  if (nextBtn) {
+    const atEnd = idx >= total - 1;
+    nextBtn.style.display = multi ? 'inline-flex' : 'none';
+    nextBtn.disabled = !multi || atEnd;
+    if (nextBtn.classList && typeof nextBtn.classList.toggle === 'function') {
+      nextBtn.classList.toggle('is-edge-disabled', !multi || atEnd);
+    }
+    if (typeof nextBtn.setAttribute === 'function') {
+      nextBtn.setAttribute('aria-disabled', (!multi || atEnd) ? 'true' : 'false');
+    }
+  }
+}
+
+async function renderImageGallerySlide(targetIndex) {
+  const items = imageGalleryState.items || [];
+  if (items.length === 0) return;
+  const idx = Math.max(0, Math.min(items.length - 1, Number(targetIndex) || 0));
+  imageGalleryState.index = idx;
+  const seq = ++imageGalleryState.renderSeq;
+  const item = items[idx];
+
+  updateImageGalleryNavUi();
+
   const preview = document.getElementById('preview-img');
-  preview.src = thumbMemCache[fid] || '';
-  document.getElementById('preview-drive-link').href = driveUrl || `https://drive.google.com/file/d/${fid}/view`;
-  document.getElementById('modal-image').classList.add('open');
-  try {
-    const res = await apiGet({ api: 'thumb', id: fid, full: '1' });
-    if (res && res.ok && res.dataUrl) preview.src = res.dataUrl;
-  } catch (e) { /* keep thumb */ }
+  const linkEl = document.getElementById('preview-drive-link');
+  const loadingEl = document.getElementById('preview-loading');
+  if (item.type === 'photo') {
+    const fid = item.fileId;
+    if (linkEl) {
+      linkEl.href = item.driveUrl || `https://drive.google.com/file/d/${fid}/view`;
+      linkEl.style.display = '';
+    }
+    if (preview) {
+      preview.alt = item.alt || 'プレビュー';
+    }
+    const cachedFull = fullImageMemCache[fid];
+    if (cachedFull) {
+      if (preview) preview.src = cachedFull;
+      if (loadingEl) loadingEl.style.display = 'none';
+    } else {
+      const thumbSrc = (typeof thumbMemCache !== 'undefined' && thumbMemCache[fid]) || (typeof safeSessionGet === 'function' ? safeSessionGet(`thumb_${fid}`) : '') || '';
+      if (preview) preview.src = thumbSrc;
+      if (loadingEl) loadingEl.style.display = 'block';
+      const dataUrl = await fetchFullImageDataUrl(fid);
+      if (seq === imageGalleryState.renderSeq && isImageGalleryOpen()) {
+        if (dataUrl && preview) preview.src = dataUrl;
+        if (loadingEl) loadingEl.style.display = 'none';
+      }
+    }
+  }
+  preloadAdjacentGallerySlides(idx);
+}
+
+function stepImageGallery(delta) {
+  const total = imageGalleryState.items.length;
+  if (total <= 1) return false;
+  const dir = delta < 0 ? -1 : 1;
+  const next = imageGalleryState.index + dir;
+  if (next < 0 || next >= total) return false;
+  renderImageGallerySlide(next);
+  return true;
+}
+
+function openDiaryImageGallery(row, id, clickedIndex, fallbackFid, fallbackDriveUrl) {
+  const entry = Array.isArray(diaryData)
+    ? diaryData.find(d => (row && Number(d.row) === Number(row)) || (id && String(d.id) === String(id)))
+    : null;
+  const items = buildDiaryGalleryItems(entry);
+  if (items.length === 0) {
+    return openImagePreview(fallbackFid, fallbackDriveUrl);
+  }
+  let initialIndex = Number(clickedIndex);
+  if (!Number.isInteger(initialIndex) || initialIndex < 0 || initialIndex >= items.length ||
+      (fallbackFid && items[initialIndex].fileId !== String(fallbackFid))) {
+    const byId = fallbackFid ? items.findIndex(x => x.fileId === String(fallbackFid)) : -1;
+    initialIndex = byId >= 0 ? byId : 0;
+  }
+  return openImagePreview(items[initialIndex].fileId, items[initialIndex].driveUrl, { items, initialIndex });
+}
+
+async function openImagePreview(fid, driveUrl, opts = {}) {
+  const items = (opts && Array.isArray(opts.items) && opts.items.length > 0)
+    ? opts.items.map(it => ({ ...it }))
+    : [{
+        type: 'photo',
+        fileId: String(fid || ''),
+        driveUrl: driveUrl || `https://drive.google.com/file/d/${fid}/view`,
+        alt: 'プレビュー',
+      }];
+  const initialIndex = (opts && Number.isInteger(opts.initialIndex) && opts.initialIndex >= 0 && opts.initialIndex < items.length)
+    ? opts.initialIndex
+    : 0;
+  imageGalleryState.items = items;
+  imageGalleryState.index = initialIndex;
+  imageGalleryState.suppressBackdropClickUntil = 0;
+
+  const modal = document.getElementById('modal-image');
+  if (modal && modal.classList) modal.classList.add('open');
+  await renderImageGallerySlide(initialIndex);
+}
+
+function closeImagePreviewModal() {
+  imageGalleryState.renderSeq++;
+  const modal = document.getElementById('modal-image');
+  if (modal && modal.classList) modal.classList.remove('open');
+  const loadingEl = document.getElementById('preview-loading');
+  if (loadingEl && loadingEl.style) loadingEl.style.display = 'none';
+}
+
+function onImageModalBackdropClick(event) {
+  if (!event || !event.target) return;
+  if (event.target.id !== 'modal-image') return;
+  if (Date.now() < imageGalleryState.suppressBackdropClickUntil) return;
+  closeImagePreviewModal();
+}
+
+function evaluateGallerySwipe({ startX, startY, endX, endY, multiTouch, zoomScale }) {
+  if (multiTouch) return 0;
+  if (typeof zoomScale === 'number' && zoomScale > 1.05) return 0;
+  const dx = Number(endX) - Number(startX);
+  const dy = Number(endY) - Number(startY);
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+  if (absX < GALLERY_SWIPE_MIN_PX) return 0;
+  if (absX <= absY * 1.5) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
+function isEditableFocusTarget(target) {
+  if (!target) return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable === true) return true;
+  if (typeof target.closest === 'function') {
+    return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
+  }
+  return false;
+}
+
+function handleImageGalleryKeydown(e) {
+  if (!e || !isImageGalleryOpen()) return;
+  const active = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : null;
+  if (isEditableFocusTarget(e.target) || isEditableFocusTarget(active)) return;
+  if (e.key === 'Escape') {
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    closeImagePreviewModal();
+    return;
+  }
+  if (imageGalleryState.items.length <= 1) return;
+  if (e.key === 'ArrowLeft') {
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    stepImageGallery(-1);
+  } else if (e.key === 'ArrowRight') {
+    if (typeof e.preventDefault === 'function') e.preventDefault();
+    stepImageGallery(1);
+  }
+}
+
+let imageGalleryListenersInstalled = false;
+function installImageGalleryListeners() {
+  if (imageGalleryListenersInstalled || typeof document === 'undefined') return;
+  imageGalleryListenersInstalled = true;
+
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', handleImageGalleryKeydown, true);
+  }
+
+  const stage = document.getElementById('preview-stage');
+  if (!stage || typeof stage.addEventListener !== 'function') return;
+
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let tracking = false;
+  let multiTouch = false;
+  let swipingHoriz = false;
+
+  stage.addEventListener('touchstart', (e) => {
+    if (!isImageGalleryOpen()) return;
+    if (!e.touches || e.touches.length !== 1) {
+      multiTouch = true;
+      tracking = false;
+      return;
+    }
+    const t = e.touches[0];
+    startX = t.clientX;
+    startY = t.clientY;
+    lastX = t.clientX;
+    lastY = t.clientY;
+    tracking = true;
+    multiTouch = false;
+    swipingHoriz = false;
+  }, { passive: true });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (!tracking || !isImageGalleryOpen()) return;
+    if (!e.touches || e.touches.length !== 1) {
+      multiTouch = true;
+      tracking = false;
+      return;
+    }
+    const zoomScale = (typeof window !== 'undefined' && window.visualViewport && typeof window.visualViewport.scale === 'number')
+      ? window.visualViewport.scale
+      : 1;
+    if (zoomScale > 1.05) return;
+    const t = e.touches[0];
+    lastX = t.clientX;
+    lastY = t.clientY;
+    const absX = Math.abs(lastX - startX);
+    const absY = Math.abs(lastY - startY);
+    if (absX > 12 && absX > absY * 1.3) {
+      swipingHoriz = true;
+      if (e.cancelable && typeof e.preventDefault === 'function') {
+        e.preventDefault();
+      }
+    }
+  }, { passive: false });
+
+  const finishSwipe = () => {
+    if (!tracking && !swipingHoriz) {
+      multiTouch = false;
+      return;
+    }
+    const zoomScale = (typeof window !== 'undefined' && window.visualViewport && typeof window.visualViewport.scale === 'number')
+      ? window.visualViewport.scale
+      : 1;
+    const movedHoriz = swipingHoriz || Math.abs(lastX - startX) >= 16;
+    if (movedHoriz) {
+      imageGalleryState.suppressBackdropClickUntil = Date.now() + GALLERY_SWIPE_CLICK_SUPPRESS_MS;
+    }
+    const dir = evaluateGallerySwipe({
+      startX,
+      startY,
+      endX: lastX,
+      endY: lastY,
+      multiTouch,
+      zoomScale,
+    });
+    tracking = false;
+    multiTouch = false;
+    swipingHoriz = false;
+    if (dir !== 0) {
+      stepImageGallery(dir);
+    }
+  };
+
+  stage.addEventListener('touchend', finishSwipe, { passive: true });
+  stage.addEventListener('touchcancel', () => {
+    tracking = false;
+    multiTouch = false;
+    swipingHoriz = false;
+  }, { passive: true });
 }
 
 
@@ -384,6 +722,7 @@ function closeModals(force = false) {
   }
   watchEditSnapshot = null;
   diaryEditSnapshot = null;
+  imageGalleryState.renderSeq++;
   if (!force && typeof clearPendingOsmQueueItems === 'function') {
     clearPendingOsmQueueItems();
   }

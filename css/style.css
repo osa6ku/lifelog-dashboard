@@ -199,8 +199,44 @@
       width: 96px; height: 96px; object-fit: cover; border-radius: 10px;
       border: 1px solid var(--border); flex: 0 0 auto; cursor: pointer; background: #e5e7eb;
     }
+    .lightbox-title-group {
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+    .lightbox-counter {
+      font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+      background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;
+    }
+    .lightbox-stage {
+      position: relative; display: flex; align-items: center; justify-content: center;
+      min-height: 220px; border-radius: 10px; background: #111827; overflow: hidden;
+      touch-action: pan-y; user-select: none; -webkit-user-select: none;
+    }
     .lightbox-img {
-      width: 100%; max-height: 65vh; object-fit: contain; border-radius: 10px; background: #111827;
+      width: 100%; max-height: 65vh; max-height: 65dvh; object-fit: contain;
+      border-radius: 10px; background: #111827; display: block;
+    }
+    .lightbox-nav-btn {
+      position: absolute; top: 50%; transform: translateY(-50%); z-index: 3;
+      width: 44px; height: 44px; border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(17, 24, 39, 0.62); color: #ffffff;
+      font-size: 26px; font-weight: 700; line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; touch-action: manipulation;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .lightbox-nav-btn.prev { left: 8px; }
+    .lightbox-nav-btn.next { right: 8px; }
+    .lightbox-nav-btn:active:not(:disabled) { background: rgba(17, 24, 39, 0.85); }
+    .lightbox-nav-btn:disabled,
+    .lightbox-nav-btn.is-edge-disabled {
+      opacity: 0.25; cursor: default; pointer-events: none;
+    }
+    .lightbox-loading {
+      position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 2;
+      padding: 4px 12px; border-radius: 999px;
+      background: rgba(17, 24, 39, 0.78); color: #f9fafb;
+      font-size: 12px; font-weight: 600; pointer-events: none;
     }
     .loc-row { display: flex; gap: 5px; align-items: center; }
     .loc-row input { flex: 1; min-width: 0; }
