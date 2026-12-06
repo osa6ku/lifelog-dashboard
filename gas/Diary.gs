@@ -1208,6 +1208,8 @@ function batchBackfillDiaryImageTimestamps(payload) {
   }
 
   const cols = getDiaryNutritionCols_(sheet, false);
+  const mergeNullOnly = Boolean(p.mergeNullSlotsOnly);
+  const backupPrefix = String(p.backupPrefix || 'exif_backup').trim() || 'exif_backup';
   const validated = [];
   const skipped = [];
   updates.forEach(u => {
@@ -1217,7 +1219,7 @@ function batchBackfillDiaryImageTimestamps(payload) {
       return;
     }
     const existingRaw = cols.imageTimestampsCol ? String(sheet.getRange(row, cols.imageTimestampsCol).getValue() || '').trim() : '';
-    if (existingRaw && !p.overwriteExisting) {
+    if (existingRaw && !p.overwriteExisting && !mergeNullOnly) {
       skipped.push({ row, id: u.id, reason: 'already_populated' });
       return;
     }
@@ -1235,18 +1237,45 @@ function batchBackfillDiaryImageTimestamps(payload) {
       return;
     }
     const aligned = alignImageTimestamps_(u.imageTimestamps, ids.length);
-    if (!aligned.some(Boolean)) {
+    let finalAligned = aligned;
+    let appliedSlots = 0;
+    let skippedExistingSlots = 0;
+    if (mergeNullOnly) {
+      const curArr = existingRaw ? parseDiaryImageTimestampsForApi_(existingRaw, ids.length) : new Array(ids.length).fill(null);
+      finalAligned = new Array(ids.length).fill(null);
+      for (let idx = 0; idx < ids.length; idx++) {
+        if (curArr[idx]) {
+          finalAligned[idx] = curArr[idx];
+          if (aligned[idx]) skippedExistingSlots++;
+        } else if (aligned[idx]) {
+          finalAligned[idx] = aligned[idx];
+          appliedSlots++;
+        }
+      }
+      if (appliedSlots === 0) {
+        skipped.push({ row, id: u.id, reason: 'no_null_slots_to_update', skippedExistingSlots });
+        return;
+      }
+    } else if (!aligned.some(Boolean)) {
       skipped.push({ row, id: u.id, reason: 'no_valid_exif_ts' });
       return;
     }
-    validated.push({ row, id: sheet.getRange(row, 1).getValue(), date: formatDateVal_(sheet.getRange(row, 2).getValue()), imageIds: ids, imageTimestamps: aligned });
+    validated.push({
+      row,
+      id: sheet.getRange(row, 1).getValue(),
+      date: formatDateVal_(sheet.getRange(row, 2).getValue()),
+      imageIds: ids,
+      imageTimestamps: finalAligned,
+      appliedSlots: mergeNullOnly ? appliedSlots : finalAligned.filter(Boolean).length,
+      skippedExistingSlots,
+    });
   });
 
   let backupSheetName = '';
   let updatedCount = 0;
   if (shouldWrite && validated.length > 0) {
     if (!p.skipBackup) {
-      backupSheetName = createDiaryBackupSheet_(ss, sheet, 'exif_backup');
+      backupSheetName = createDiaryBackupSheet_(ss, sheet, backupPrefix);
     }
     const imgTsCol = cols.imageTimestampsCol || ensureDiaryImageTimestampsCol_(sheet);
     validated.forEach(v => {
