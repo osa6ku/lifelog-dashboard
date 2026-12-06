@@ -906,3 +906,100 @@
     .tag-picker-item.platform.selected {
       background: #ede9fe; border-color: #7c3aed; color: #6d28d9;
     }
+
+    /* 3-73: オフライン状態バー・未送信バッジ・競合解決ダイアログ */
+    .offline-status-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 14px;
+      background: #f3f4f6;
+      border-bottom: 1px solid #d1d5db;
+      color: #374151;
+      font-size: 12px;
+      line-height: 1.4;
+      flex-wrap: wrap;
+    }
+    .offline-status-bar.show {
+      display: flex;
+    }
+    .offline-status-bar.is-offline {
+      background: #fef3c7;
+      border-bottom-color: #fcd34d;
+      color: #92400e;
+    }
+    .offline-status-bar.has-conflict {
+      background: #fee2e2;
+      border-bottom-color: #fca5a5;
+      color: #991b1b;
+    }
+    .offline-status-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .pending-sync-badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: #fef3c7;
+      border: 1px solid #f59e0b;
+      color: #92400e;
+      font-size: 11px;
+      font-weight: 700;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+    .conflict-preview-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (min-width: 640px) {
+      .conflict-preview-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+    .conflict-preview-box {
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: #f9fafb;
+    }
+    .conflict-preview-box.mine {
+      border-color: #93c5fd;
+      background: #eff6ff;
+    }
+    .conflict-preview-box.server {
+      border-color: #cbd5e1;
+      background: #f8fafc;
+    }
+    .conflict-preview-label {
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #1f2937;
+    }
+    .conflict-preview-pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.45;
+      max-height: 22vh;
+      overflow-y: auto;
+      color: #111827;
+    }
+    .conflict-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }

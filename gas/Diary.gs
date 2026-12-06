@@ -70,7 +70,30 @@ function queryDiaryEntries_(params) {
 }
 
 
-const DIARY_NUTRITION_HEADERS = ['食事区分', '推定カロリー(kcal)', '栄養バランス(PFC・所見)', '位置情報JSON'];
+const DIARY_UPDATED_AT_HEADER_ = '更新日時';
+const DIARY_NUTRITION_HEADERS = ['食事区分', '推定カロリー(kcal)', '栄養バランス(PFC・所見)', '位置情報JSON', DIARY_UPDATED_AT_HEADER_];
+
+function ensureDiaryUpdatedAtCol_(sheet) {
+  const lastCol = Math.max(13, Number(sheet.getLastColumn() || 13));
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
+  const idx = headers.indexOf(DIARY_UPDATED_AT_HEADER_);
+  if (idx >= 0) return idx + 1;
+  const newCol = lastCol + 1;
+  sheet.getRange(1, newCol).setValue(DIARY_UPDATED_AT_HEADER_);
+  return newCol;
+}
+
+function formatDiaryUpdatedAtVal_(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+  }
+  return String(val).trim();
+}
+
+function nowDiaryJstTimestamp_() {
+  return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+}
 
 function getDiaryNutritionCols_(sheet, createIfMissing) {
   const lastCol = Math.max(13, sheet.getLastColumn());
@@ -94,6 +117,7 @@ function getDiaryNutritionCols_(sheet, createIfMissing) {
     caloriesCol: map['推定カロリー(kcal)'],
     nutritionCol: map['栄養バランス(PFC・所見)'],
     locJsonCol: map['位置情報JSON'],
+    updatedAtCol: map[DIARY_UPDATED_AT_HEADER_],
     totalCols: Math.max(lastCol, nextCol - 1),
   };
 }
@@ -169,6 +193,7 @@ function formatDiaryRow_(row, r, cols, ssTimeZone) {
   const locText = String(r[6] || '');
   const locJsonRaw = cols.locJsonCol ? r[cols.locJsonCol - 1] : '';
   const locations = parseDiaryLocations_(locText, locJsonRaw);
+  const updatedAt = cols.updatedAtCol ? formatDiaryUpdatedAtVal_(r[cols.updatedAtCol - 1]) : '';
 
   return {
     row,
@@ -190,6 +215,7 @@ function formatDiaryRow_(row, r, cols, ssTimeZone) {
     carbs: parsedNut.carbs,
     nutritionAdvice: parsedNut.advice,
     nutritionRaw,
+    updatedAt,
   };
 }
 
@@ -317,16 +343,56 @@ function writeDiaryNutritionCols_(sheet, row, payload) {
   }
 }
 
+function normalizePreUploadedPhotos_(uploadedPhotos) {
+  const jpgNames = [];
+  const driveUrls = [];
+  let firstFileId = '';
+  if (!Array.isArray(uploadedPhotos)) return { jpgNames, driveUrls, firstFileId };
+  uploadedPhotos.forEach((p, idx) => {
+    const fileId = String((p && p.fileId) || '').trim();
+    if (!fileId) return;
+    const name = String((p && p.name) || `photo_${idx + 1}.jpg`).trim();
+    const url = String((p && p.url) || `https://drive.google.com/file/d/${fileId}/view`).trim();
+    jpgNames.push(name);
+    driveUrls.push(url);
+    if (!firstFileId) firstFileId = fileId;
+  });
+  return { jpgNames, driveUrls, firstFileId };
+}
+
+function uploadDiaryPhotoAction(payload) {
+  const p = payload || {};
+  const clientReqId = String(p.clientRequestId || '').trim();
+  if (clientReqId) {
+    const receipt = getClientRequestReceipt_('diary_photo', clientReqId);
+    if (receipt) return Object.assign({}, receipt, { deduplicated: true });
+  }
+  const dateStr = p.date ? String(p.date).slice(0, 10) : Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+  const photo = p.photo || { name: p.name, base64: p.base64, ts: p.ts };
+  if (!photo || !photo.base64) {
+    return { ok: false, error: 'Missing photo base64' };
+  }
+  const saved = saveDiaryPhotos_(dateStr, [photo]);
+  if (!saved.firstFileId) {
+    return { ok: false, error: 'Failed to save photo', failedPhotos: saved.failedPhotos };
+  }
+  const result = {
+    ok: true,
+    fileId: saved.firstFileId,
+    name: saved.jpgNames[0] || String(photo.name || 'photo.jpg'),
+    url: saved.driveUrls[0] || `https://drive.google.com/file/d/${saved.firstFileId}/view`,
+  };
+  if (clientReqId) {
+    saveClientRequestReceipt_('diary_photo', clientReqId, result);
+  }
+  return result;
+}
+
 function addDiaryEntry(payload) {
   const clientReqId = String(payload.clientRequestId || '').trim();
   if (clientReqId) {
-    try {
-      const cached = CacheService.getScriptCache().get('diary_req_' + clientReqId);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (parsed && parsed.ok) return Object.assign({}, parsed, { deduplicated: true });
-      }
-    } catch (_) {}
+    const receipt = getClientRequestReceipt_('diary_add', clientReqId);
+    if (receipt) return Object.assign({}, receipt, { deduplicated: true });
   }
 
   const dateStr = payload.date || Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
@@ -365,8 +431,13 @@ function addDiaryEntry(payload) {
     }
   }
 
-  // 写真アップロード処理（失敗した写真はスキップし、本体保存は完了させる）
-  const { jpgNames, driveUrls, firstFileId, failedPhotos } = saveDiaryPhotos_(dateStr, payload.photos || []);
+  // 写真アップロード処理（事前アップロード済 uploadedPhotos と新規 photos を統合）
+  const preUp = normalizePreUploadedPhotos_(payload.uploadedPhotos);
+  const savedPhotos = saveDiaryPhotos_(dateStr, payload.photos || []);
+  const jpgNames = [...preUp.jpgNames, ...savedPhotos.jpgNames];
+  const driveUrls = [...preUp.driveUrls, ...savedPhotos.driveUrls];
+  const firstFileId = preUp.firstFileId || savedPhotos.firstFileId;
+  const failedPhotos = savedPhotos.failedPhotos;
 
   const nextId = lastRow >= 2 ? Number(sheet.getRange(lastRow, 1).getValue() || lastRow - 1) + 1 : 1;
   const imageFormula = firstFileId ? `=IMAGE("https://drive.google.com/uc?export=view&id=${firstFileId}")` : '';
@@ -375,7 +446,9 @@ function addDiaryEntry(payload) {
   const timeStr = resolveDiaryTimeForCreate_(payload.time);
 
   const cols = getDiaryNutritionCols_(sheet, true);
-  const rowArr = new Array(cols.totalCols).fill('');
+  const updatedAtCol = cols.updatedAtCol || ensureDiaryUpdatedAtCol_(sheet);
+  const tsStr = nowDiaryJstTimestamp_();
+  const rowArr = new Array(Math.max(cols.totalCols, updatedAtCol)).fill('');
   rowArr[0] = nextId;
   rowArr[1] = dateStr;
   rowArr[2] = weekday;
@@ -390,14 +463,17 @@ function addDiaryEntry(payload) {
   rowArr[11] = docUrl;
   rowArr[12] = 'webapp_entry';
   applyDiaryExtraToArray_(rowArr, cols, payload, normLocs);
+  if (updatedAtCol > 0) rowArr[updatedAtCol - 1] = tsStr;
 
   const insertedRow = lastRow + 1;
-  // D列（時刻）は Date シリアル値への自動変換による TZ ズレを防ぐためプレーンテキスト書式（@）で保存（3-56）
+  // D列（時刻）と更新日時列は Date シリアル値への自動変換による TZ ズレを防ぐためプレーンテキスト書式（@）で保存
   setPlainTextFormatSafe_(sheet, insertedRow, 4);
-  sheet.getRange(insertedRow, 1, 1, cols.totalCols).setValues([rowArr]);
+  if (updatedAtCol > 0) setPlainTextFormatSafe_(sheet, insertedRow, updatedAtCol);
+  sheet.getRange(insertedRow, 1, 1, rowArr.length).setValues([rowArr]);
 
   // 年別Doc同期はリアルタイム実行を廃止し、深夜バッチ同期対象として年をマーク
   if (docId) markDocYearDirty_(year);
+  const colsForFormat = Object.assign({}, cols, { updatedAtCol });
   const result = {
     ok: true,
     id: nextId,
@@ -408,12 +484,10 @@ function addDiaryEntry(payload) {
     needsDocSync: false,
     docSyncPayload: null,
     failedPhotos,
-    entry: formatDiaryRow_(insertedRow, rowArr, cols, ssTimeZone),
+    entry: formatDiaryRow_(insertedRow, rowArr, colsForFormat, ssTimeZone),
   };
   if (clientReqId) {
-    try {
-      CacheService.getScriptCache().put('diary_req_' + clientReqId, JSON.stringify(result), 600);
-    } catch (_) {}
+    saveClientRequestReceipt_('diary_add', clientReqId, result);
   }
   return result;
 }
@@ -451,10 +525,17 @@ function updateDiaryEntry(payload) {
 
     // ヘッダー行(1行目)と対象行(row行目)の2行のみを取得して O(1) 更新
     const cols = getDiaryNutritionCols_(sheet, true);
-    const rowArr = sheet.getRange(row, 1, 1, cols.totalCols).getValues()[0];
+    const updatedAtCol = cols.updatedAtCol || ensureDiaryUpdatedAtCol_(sheet);
+    const readWidth = Math.max(cols.totalCols, updatedAtCol);
+    const rowArr = sheet.getRange(row, 1, 1, readWidth).getValues()[0];
     const timeCell = sheet.getRange(row, 4);
     if (timeCell && typeof timeCell.getDisplayValue === 'function') {
       rowArr[3] = timeCell.getDisplayValue();
+    }
+    const colsForFormat = Object.assign({}, cols, { updatedAtCol });
+    const currentUpdatedAt = updatedAtCol ? formatDiaryUpdatedAtVal_(rowArr[updatedAtCol - 1]) : '';
+    if (hasUpdatedAtConflict_(payload.baseUpdatedAt, currentUpdatedAt, Boolean(payload.force))) {
+      return { conflict: true, serverEntry: formatDiaryRow_(row, rowArr, colsForFormat, ssTimeZone) };
     }
     const oldDate = formatDateVal_(rowArr[1]);
     const oldTitle = String(rowArr[4] || '');
@@ -482,13 +563,16 @@ function updateDiaryEntry(payload) {
     rowArr[5] = body;
     rowArr[6] = location;
 
-    // 既存写真の削除＋新規写真の追加（Driveアップロードは初回のみ実行）
+    // 既存写真の削除＋新規写真の追加（事前アップロード済 uploadedPhotos + 新規 photos）
+    const preUp = normalizePreUploadedPhotos_(payload.uploadedPhotos);
     if (!uploadedPhotos) {
       uploadedPhotos = hasNewPhotos
         ? saveDiaryPhotos_(dateStr, payload.photos || [])
         : { jpgNames: [], driveUrls: [], firstFileId: '', failedPhotos: [] };
     }
-    const photosChanged = removeSet.size > 0 || uploadedPhotos.jpgNames.length > 0;
+    const addedNames = [...preUp.jpgNames, ...uploadedPhotos.jpgNames];
+    const addedUrls = [...preUp.driveUrls, ...uploadedPhotos.driveUrls];
+    const photosChanged = removeSet.size > 0 || addedNames.length > 0;
     if (photosChanged) {
       const prevNames = String(rowArr[8] || '').split('\n').filter(Boolean);
       const prevUrls = String(rowArr[9] || '').split('\n').filter(Boolean);
@@ -500,8 +584,8 @@ function updateDiaryEntry(payload) {
           keptNames.push(prevNames[idx] || `photo_${idx + 1}.jpg`);
         }
       });
-      const allNames = [...uploadedPhotos.jpgNames, ...keptNames];
-      const allUrls = [...uploadedPhotos.driveUrls, ...keptUrls];
+      const allNames = [...addedNames, ...keptNames];
+      const allUrls = [...addedUrls, ...keptUrls];
       const firstIdMatch = (allUrls[0] || '').match(/\/d\/([^/]+)/);
       rowArr[7] = allNames.length;
       rowArr[8] = allNames.join('\n');
@@ -511,25 +595,30 @@ function updateDiaryEntry(payload) {
 
     applyDiaryExtraToArray_(rowArr, cols, payload, normLocs);
     rowArr[12] = `edited ${Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm')}`;
+    if (updatedAtCol > 0) {
+      rowArr[updatedAtCol - 1] = nowDiaryJstTimestamp_();
+    }
 
     // 根本対策: K列(11列目)の =IMAGE() セルは getValues() で CellImage オブジェクトとして返り、
     // そのまま setValues() へ書き戻すと「Exception: サービス エラー: スプレッドシート」が発生する。
     // 写真変更がない場合は K列を書き戻さず A〜J列 と L列以降を分割更新し、さらに全要素から非Dateオブジェクトを除去する。
-    // また D列（時刻）は Date シリアル値への自動変換を防ぐためプレーンテキスト書式（@）を設定してから書き込む（3-56）。
+    // また D列（時刻）と更新日時列は Date シリアル値への自動変換を防ぐためプレーンテキスト書式（@）を設定してから書き込む（3-56, 3-73）。
     setPlainTextFormatSafe_(sheet, row, 4);
+    if (updatedAtCol > 0) setPlainTextFormatSafe_(sheet, row, updatedAtCol);
     if (photosChanged) {
-      sheet.getRange(row, 1, 1, cols.totalCols).setValues([sanitizeRowForSetValues_(rowArr)]);
+      sheet.getRange(row, 1, 1, rowArr.length).setValues([sanitizeRowForSetValues_(rowArr)]);
     } else {
       sheet.getRange(row, 1, 1, 10).setValues([sanitizeRowForSetValues_(rowArr.slice(0, 10))]);
-      if (cols.totalCols >= 12) {
-        sheet.getRange(row, 12, 1, cols.totalCols - 11).setValues([sanitizeRowForSetValues_(rowArr.slice(11))]);
+      if (rowArr.length >= 12) {
+        sheet.getRange(row, 12, 1, rowArr.length - 11).setValues([sanitizeRowForSetValues_(rowArr.slice(11))]);
       }
     }
 
-    return { notFound: false, row, rowArr, cols, ssTimeZone, dateStr, oldDate, title, oldTitle, body, oldBody, location, oldLocation };
+    return { notFound: false, conflict: false, row, rowArr, cols: colsForFormat, ssTimeZone, dateStr, oldDate, title, oldTitle, body, oldBody, location, oldLocation };
   }, { label: 'updateDiaryEntry' });
 
   if (outcome.notFound) return { ok: false, error: 'Diary entry not found' };
+  if (outcome.conflict) return { ok: false, conflict: true, serverEntry: outcome.serverEntry };
 
   const { row, rowArr, cols, ssTimeZone, dateStr, oldDate, title, oldTitle, body, oldBody, location, oldLocation } = outcome;
   // 年別Doc同期は深夜バッチへ委譲（対象年をマークするのみ）

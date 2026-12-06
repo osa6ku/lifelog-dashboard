@@ -118,7 +118,54 @@ async function loadWatchData(opts = {}) {
   if (!append) {
     document.getElementById('watch-list').innerHTML = '<div class="loading">鑑賞記録を読み込んでいます...</div>';
   }
-  const data = await apiGet(params);
+
+  const applyWatchOfflineCache = async (offlineReason) => {
+    const cache = typeof getOfflineCacheEntry === 'function' ? await getOfflineCacheEntry('watch') : null;
+    const queue = typeof getOfflineQueueItems === 'function' ? await getOfflineQueueItems() : [];
+    const baseEntries = cache && Array.isArray(cache.entries) ? cache.entries : [];
+    if (cache) {
+      if (Array.isArray(cache.castTags) && cache.castTags.length > 0) serverWatchCastTags = cache.castTags;
+      if (Array.isArray(cache.staffTags) && cache.staffTags.length > 0) serverWatchStaffTags = cache.staffTags;
+      if (Array.isArray(cache.platformTags) && cache.platformTags.length > 0) serverWatchPlatformTags = cache.platformTags;
+      if (Array.isArray(cache.yearCounts)) {
+        watchYearCounts = cache.yearCounts;
+        renderYearPicker('watch', watchYearCounts, watchPeriodFilter);
+      }
+    }
+    watchData = typeof mergeEntriesWithPendingQueue === 'function'
+      ? mergeEntriesWithPendingQueue('watch', baseEntries, queue)
+      : baseEntries;
+    watchTotalCount = watchData.length;
+    watchFilteredCount = watchData.length;
+    watchHasMore = false;
+    watchDisplayLimit = 50;
+    updatePeriodUi('watch', ym, q, sort);
+    renderWatch();
+    if (typeof renderOfflineStatusBar === 'function') await renderOfflineStatusBar();
+    if (offlineReason && typeof showToast === 'function' && baseEntries.length === 0) {
+      showToast('📡 オフライン中です（キャッシュされた鑑賞記録はありません）', 'info', null, 3000);
+    }
+  };
+
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    if ((q || ym || hasTags) && typeof showOfflineUnsupportedNotice === 'function') {
+      showOfflineUnsupportedNotice(q ? 'キーワード検索' : '期間・タグ検索');
+    }
+    await applyWatchOfflineCache(true);
+    return;
+  }
+
+  let data;
+  try {
+    data = await apiGet(params);
+  } catch (err) {
+    if (typeof isNetworkLikeError === 'function' && isNetworkLikeError(err)) {
+      await applyWatchOfflineCache(true);
+      return;
+    }
+    throw err;
+  }
+
   if (Array.isArray(data.castTags) && data.castTags.length > 0) serverWatchCastTags = data.castTags;
   if (Array.isArray(data.staffTags) && data.staffTags.length > 0) serverWatchStaffTags = data.staffTags;
   if (Array.isArray(data.platformTags) && data.platformTags.length > 0) serverWatchPlatformTags = data.platformTags;
@@ -130,6 +177,7 @@ async function loadWatchData(opts = {}) {
   watchFilteredCount = Number(data.filteredCount !== undefined ? data.filteredCount : (data.entries || []).length);
   watchHasMore = Boolean(data.hasMore);
 
+  const queue = typeof getOfflineQueueItems === 'function' ? await getOfflineQueueItems() : [];
   if (append) {
     const existingRows = new Set(watchData.map(x => Number(x.row)));
     (data.entries || []).forEach(e => {
@@ -137,10 +185,23 @@ async function loadWatchData(opts = {}) {
     });
   } else {
     watchDisplayLimit = 50;
-    watchData = data.entries || [];
+    const rawEntries = data.entries || [];
+    watchData = typeof mergeEntriesWithPendingQueue === 'function'
+      ? mergeEntriesWithPendingQueue('watch', rawEntries, queue)
+      : rawEntries;
+    if (isDefault && offset === 0 && typeof saveOfflineCache === 'function') {
+      await saveOfflineCache('watch', {
+        entries: rawEntries,
+        yearCounts: data.yearCounts,
+        castTags: data.castTags,
+        staffTags: data.staffTags,
+        platformTags: data.platformTags,
+      });
+    }
   }
   updatePeriodUi('watch', ym, q, sort);
   renderWatch();
+  if (typeof renderOfflineStatusBar === 'function') await renderOfflineStatusBar();
 }
 
 function runWatchServerQuery() {
@@ -577,7 +638,7 @@ function renderWatch() {
     return `
       <div class="card watch-card list-card compact-card" id="wcard-${rowNum}" onclick="onWatchCardTap(${rowNum}, '${esc(item.id)}', event)">
         <div class="card-head">
-          <div class="card-title compact-title">${esc(cleanTitle)}</div>
+          <div class="card-title compact-title">${esc(cleanTitle)}${item._pendingSync ? '<span class="pending-sync-badge">📤 未送信</span>' : ''}</div>
           <span class="badge ${bClass}">${esc(item.status || '未設定')}</span>
         </div>
         <div class="meta-row compact-meta">
@@ -724,7 +785,13 @@ async function saveInlineWatch(row, opts = {}) {
   if (idx < 0) return false;
   const prevItem = { ...watchData[idx] };
   const nowTs = formatLocalNowTimestamp();
-  const payload = { row: prevItem.row, id: prevItem.id, memo: newMemo };
+  const payload = {
+    row: prevItem.row,
+    id: prevItem.id,
+    memo: newMemo,
+    baseUpdatedAt: prevItem.updatedAt || '',
+    clientRequestId: typeof generateClientRequestId === 'function' ? generateClientRequestId() : undefined,
+  };
   const nextLocal = { ...prevItem, memo: newMemo, updatedAt: nowTs };
   if (newCast !== null && newCast !== String(prevItem.cast || '').trim()) {
     payload.cast = newCast;
@@ -733,6 +800,31 @@ async function saveInlineWatch(row, opts = {}) {
   if (newStaff !== null && newStaff !== String(prevItem.staff || '').trim()) {
     payload.staff = newStaff;
     nextLocal.staff = newStaff;
+  }
+
+  const queueInlineWatchOffline = async () => {
+    const optItem = { ...nextLocal, _pendingSync: true };
+    if (typeof enqueueOfflineOperation === 'function') {
+      await enqueueOfflineOperation({
+        kind: 'watch',
+        action: 'updateWatch',
+        localTempId: String(prevItem.id || '').startsWith('temp-') ? String(prevItem.id) : '',
+        row: prevItem.row,
+        id: prevItem.id,
+        baseUpdatedAt: prevItem.updatedAt || '',
+        payload,
+        optimisticEntry: optItem,
+      });
+    }
+    watchData[idx] = optItem;
+    activeInlineEdit = null;
+    renderWatch();
+    showToast('📤 オフラインのため送信キューに保存しました');
+  };
+
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    await queueInlineWatchOffline();
+    return true;
   }
 
   if (!waitForCommit) {
@@ -745,6 +837,29 @@ async function saveInlineWatch(row, opts = {}) {
   }
   try {
     const updated = await apiPost('updateWatch', payload);
+    if (updated && updated.conflict) {
+      if (!waitForCommit) {
+        watchData[idx] = prevItem;
+        renderWatch();
+      }
+      if (typeof enqueueOfflineOperation === 'function') {
+        const qItem = await enqueueOfflineOperation({
+          kind: 'watch',
+          action: 'updateWatch',
+          row: prevItem.row,
+          id: prevItem.id,
+          baseUpdatedAt: prevItem.updatedAt || '',
+          payload,
+          optimisticEntry: { ...nextLocal, _pendingSync: true },
+        });
+        qItem.status = 'conflict';
+        qItem.conflictServerEntry = updated.serverEntry || null;
+        await idbPut('queue', qItem, 'queueId');
+        await renderOfflineStatusBar();
+        openConflictResolutionModal(qItem);
+      }
+      return false;
+    }
     if (!updated || updated.ok === false || !updated.title) {
       if (!waitForCommit) {
         watchData[idx] = prevItem;
@@ -770,8 +885,13 @@ async function saveInlineWatch(row, opts = {}) {
       showToast('保存しました');
     }
     renderWatch();
+    if (typeof saveOfflineCache === 'function') saveOfflineCache('watch', { entries: watchData });
     return true;
   } catch (err) {
+    if (typeof isNetworkLikeError === 'function' && isNetworkLikeError(err)) {
+      await queueInlineWatchOffline();
+      return true;
+    }
     if (!waitForCommit) {
       watchData[idx] = prevItem;
       renderWatch();
@@ -783,16 +903,66 @@ async function saveInlineWatch(row, opts = {}) {
 
 
 async function quickUpdate(row, changes) {
+  if (typeof isAppOffline === 'function' && isAppOffline() && changes && changes.runWiki && Object.keys(changes).length === 1) {
+    if (typeof showOfflineUnsupportedNotice === 'function') showOfflineUnsupportedNotice('Wikipedia情報補完');
+    return;
+  }
   const card = document.getElementById(`wcard-${row}`);
   if (card) card.style.opacity = '0.5';
   const idx = watchData.findIndex(x => x.row === row);
   const existing = idx >= 0 ? watchData[idx] : null;
+  const payload = {
+    row,
+    id: existing ? existing.id : undefined,
+    baseUpdatedAt: existing ? (existing.updatedAt || '') : '',
+    ...changes
+  };
+  const queueQuickOffline = async () => {
+    if (!existing) return;
+    const optItem = { ...existing, ...changes, _pendingSync: true };
+    if (typeof enqueueOfflineOperation === 'function') {
+      await enqueueOfflineOperation({
+        kind: 'watch',
+        action: 'updateWatch',
+        localTempId: String(existing.id || '').startsWith('temp-') ? String(existing.id) : '',
+        row,
+        id: existing.id,
+        baseUpdatedAt: existing.updatedAt || '',
+        payload,
+        optimisticEntry: optItem,
+      });
+    }
+    if (idx >= 0) watchData[idx] = optItem;
+    renderWatch();
+    if (card) card.style.opacity = '1';
+    showToast('📤 オフラインのため送信キューに保存しました');
+  };
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    await queueQuickOffline();
+    return;
+  }
   try {
-    const updated = await apiPost('updateWatch', {
-      row,
-      id: existing ? existing.id : undefined,
-      ...changes
-    });
+    const updated = await apiPost('updateWatch', payload);
+    if (updated && updated.conflict) {
+      if (card) card.style.opacity = '1';
+      if (typeof enqueueOfflineOperation === 'function' && existing) {
+        const qItem = await enqueueOfflineOperation({
+          kind: 'watch',
+          action: 'updateWatch',
+          row,
+          id: existing.id,
+          baseUpdatedAt: existing.updatedAt || '',
+          payload,
+          optimisticEntry: { ...existing, ...changes, _pendingSync: true },
+        });
+        qItem.status = 'conflict';
+        qItem.conflictServerEntry = updated.serverEntry || null;
+        await idbPut('queue', qItem, 'queueId');
+        await renderOfflineStatusBar();
+        openConflictResolutionModal(qItem);
+      }
+      return;
+    }
     if (!updated || updated.ok === false || !updated.title) {
       showToast('更新に失敗しました: ' + ((updated && updated.error) || '通信エラー'), true);
       if (card) card.style.opacity = '1';
@@ -813,10 +983,15 @@ async function quickUpdate(row, changes) {
       };
     }
     renderWatch();
+    if (typeof saveOfflineCache === 'function') saveOfflineCache('watch', { entries: watchData });
     if (changes.runWiki) {
       showToast('Wikipedia情報を補完しました');
     }
   } catch (err) {
+    if (typeof isNetworkLikeError === 'function' && isNetworkLikeError(err)) {
+      await queueQuickOffline();
+      return;
+    }
     showToast('更新に失敗しました: ' + err.message, true);
     if (card) card.style.opacity = '1';
   }
@@ -945,10 +1120,12 @@ async function submitWatch() {
     staff: watchStaffChips.join(', '),
     summary: sanitizeDisplayText(document.getElementById('w-summary').value),
     relatedUrl: document.getElementById('w-url').value,
+    clientRequestId: typeof generateClientRequestId === 'function' ? generateClientRequestId() : undefined,
   };
   if (isEdit) {
     payload.row = targetWatch.row;
     payload.id = targetWatch.id;
+    payload.baseUpdatedAt = targetWatch.updatedAt || '';
     payload.runWiki = document.getElementById('w-wiki').checked;
   } else {
     payload.autoWiki = document.getElementById('w-wiki').checked;
@@ -973,8 +1150,46 @@ async function submitWatch() {
     memo: payload.memo,
     relatedUrl: payload.relatedUrl,
     notionUrl: isEdit ? (targetWatch.notionUrl || '') : '',
-    updatedAt: formatLocalNowTimestamp(),
+    updatedAt: isEdit ? (targetWatch.updatedAt || '') : formatLocalNowTimestamp(),
   };
+
+  const queueWatchOffline = async () => {
+    const optQueued = { ...optimisticItem, _pendingSync: true };
+    if (typeof enqueueOfflineOperation === 'function') {
+      await enqueueOfflineOperation({
+        kind: 'watch',
+        action: isEdit ? 'updateWatchFull' : 'addWatch',
+        localTempId: String(tempKey).startsWith('temp-') ? String(tempKey) : '',
+        row: isEdit ? targetWatch.row : 0,
+        id: isEdit ? targetWatch.id : '',
+        baseUpdatedAt: isEdit ? (targetWatch.updatedAt || '') : '',
+        payload,
+        optimisticEntry: optQueued,
+      });
+    }
+    if (isEdit) {
+      const idx = watchData.findIndex(x => x.row === targetWatch.row || String(x.id) === String(targetWatch.id));
+      if (idx >= 0) watchData[idx] = optQueued;
+    } else {
+      const hasOpt = watchData.some(x => String(x.id) === String(tempKey));
+      if (!hasOpt) watchData.unshift(optQueued);
+    }
+    editingWatch = null;
+    watchEditSnapshot = null;
+    closeModals(true);
+    renderWatch();
+    if (activeDetailView && activeDetailView.type === 'watch' && isEdit) {
+      renderWatchDetailView(optQueued);
+    }
+    if (typeof saveOfflineCache === 'function') await saveOfflineCache('watch', { entries: watchData });
+    showToast('📤 オフラインのため送信キューに保存しました', 'info', null, 2800);
+  };
+
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    await queueWatchOffline();
+    return;
+  }
+
   if (isEdit) {
     const idx = watchData.findIndex(x => x.row === targetWatch.row || String(x.id) === String(targetWatch.id));
     if (idx >= 0) watchData[idx] = optimisticItem;
@@ -993,6 +1208,27 @@ async function submitWatch() {
   const sendWatch = async () => {
     try {
       const res = await apiPost(isEdit ? 'updateWatchFull' : 'addWatch', payload);
+      if (res && res.conflict) {
+        watchData = snapshot;
+        renderWatch();
+        if (typeof enqueueOfflineOperation === 'function') {
+          const qItem = await enqueueOfflineOperation({
+            kind: 'watch',
+            action: isEdit ? 'updateWatchFull' : 'addWatch',
+            row: isEdit ? targetWatch.row : 0,
+            id: isEdit ? targetWatch.id : '',
+            baseUpdatedAt: isEdit ? (targetWatch.updatedAt || '') : '',
+            payload,
+            optimisticEntry: { ...optimisticItem, _pendingSync: true },
+          });
+          qItem.status = 'conflict';
+          qItem.conflictServerEntry = res.serverEntry || null;
+          await idbPut('queue', qItem, 'queueId');
+          await renderOfflineStatusBar();
+          openConflictResolutionModal(qItem);
+        }
+        return;
+      }
       if (!res || !res.ok || !res.entry) throw new Error((res && res.error) || '保存に失敗しました');
       const idx = watchData.findIndex(x => String(x.id) === String(tempKey) || (res.entry.row && x.row === res.entry.row));
       if (idx >= 0) watchData[idx] = res.entry;
@@ -1002,8 +1238,13 @@ async function submitWatch() {
           (Number(activeDetailView.row) === Number(res.entry.row) || String(activeDetailView.id) === String(res.entry.id))) {
         renderWatchDetailView(res.entry);
       }
+      if (typeof saveOfflineCache === 'function') saveOfflineCache('watch', { entries: watchData });
       showToast('鑑賞記録を保存しました', 'success', null, 2200);
     } catch (err) {
+      if (typeof isNetworkLikeError === 'function' && isNetworkLikeError(err)) {
+        await queueWatchOffline();
+        return;
+      }
       watchData = snapshot;
       renderWatch();
       showToast(`鑑賞記録の保存失敗（元に戻しました）: ${err.message || err}`, 'error', () => {
@@ -1020,6 +1261,10 @@ async function submitWatch() {
 
 async function deleteCurrentWatch() {
   if (!editingWatch) return;
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    if (typeof showOfflineUnsupportedNotice === 'function') showOfflineUnsupportedNotice('鑑賞記録の削除');
+    return;
+  }
   if (!confirm(`「${editingWatch.title}」を削除しますか？（元に戻せません）`)) return;
   const target = editingWatch;
   const snapshot = watchData.map(x => ({ ...x }));
@@ -1171,6 +1416,10 @@ async function fetchWikiCandidatesForModal_(extraHint) {
 }
 
 async function openWikiPreviewModal(row, id) {
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    if (typeof showOfflineUnsupportedNotice === 'function') showOfflineUnsupportedNotice('Wikipedia情報補完');
+    return;
+  }
   const item = watchData.find(x => (row && Number(x.row) === Number(row)) || String(x.id) === String(id));
   if (!item) {
     showToast('対象の鑑賞記録が見つかりません', 'error', null, 3000);

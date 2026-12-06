@@ -30,7 +30,60 @@ async function loadDiaryData(forceRenderNut, opts = {}) {
   if (!append) {
     document.getElementById('diary-list').innerHTML = '<div class="loading">日記を読み込んでいます...</div>';
   }
-  const data = await apiGet(params);
+
+  const applyDiaryOfflineCache = async (offlineReason) => {
+    const cache = typeof getOfflineCacheEntry === 'function' ? await getOfflineCacheEntry('diary') : null;
+    const queue = typeof getOfflineQueueItems === 'function' ? await getOfflineQueueItems() : [];
+    const baseEntries = cache && Array.isArray(cache.entries) ? cache.entries : [];
+    if (cache) {
+      if (Array.isArray(cache.locationPresets) && cache.locationPresets.length > 0) {
+        serverLocationPresets = cache.locationPresets;
+      }
+      if (Array.isArray(cache.locationHistory) && cache.locationHistory.length > 0) {
+        serverLocationHistory = cache.locationHistory;
+      }
+      if (Array.isArray(cache.yearCounts)) {
+        diaryYearCounts = cache.yearCounts;
+        renderYearPicker('diary', diaryYearCounts, diaryPeriodFilter);
+      }
+    }
+    diaryData = typeof mergeEntriesWithPendingQueue === 'function'
+      ? mergeEntriesWithPendingQueue('diary', baseEntries, queue)
+      : baseEntries;
+    diaryTotalCount = diaryData.length;
+    diaryFilteredCount = diaryData.length;
+    diaryHasMore = false;
+    diaryDisplayLimit = 80;
+    updatePeriodUi('diary', ym, q, sort);
+    renderDiary();
+    if (forceRenderNut || document.getElementById('view-nutrition').style.display !== 'none') {
+      renderNutritionView();
+    }
+    if (typeof renderOfflineStatusBar === 'function') await renderOfflineStatusBar();
+    if (offlineReason && typeof showToast === 'function' && baseEntries.length === 0) {
+      showToast('📡 オフライン中です（キャッシュされた日記はありません）', 'info', null, 3000);
+    }
+  };
+
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    if ((q || ym) && typeof showOfflineUnsupportedNotice === 'function') {
+      showOfflineUnsupportedNotice(q ? 'キーワード検索' : '期間指定検索');
+    }
+    await applyDiaryOfflineCache(true);
+    return;
+  }
+
+  let data;
+  try {
+    data = await apiGet(params);
+  } catch (err) {
+    if (typeof isNetworkLikeError === 'function' && isNetworkLikeError(err)) {
+      await applyDiaryOfflineCache(true);
+      return;
+    }
+    throw err;
+  }
+
   if (Array.isArray(data.locationPresets) && data.locationPresets.length > 0) {
     serverLocationPresets = data.locationPresets;
     saveCachedLocationPresets(serverLocationPresets);
@@ -49,6 +102,7 @@ async function loadDiaryData(forceRenderNut, opts = {}) {
   diaryFilteredCount = Number(data.filteredCount !== undefined ? data.filteredCount : (data.entries || []).length);
   diaryHasMore = Boolean(data.hasMore);
 
+  const queue = typeof getOfflineQueueItems === 'function' ? await getOfflineQueueItems() : [];
   if (append) {
     const existingRows = new Set(diaryData.map(x => Number(x.row)));
     (data.entries || []).forEach(e => {
@@ -56,13 +110,25 @@ async function loadDiaryData(forceRenderNut, opts = {}) {
     });
   } else {
     diaryDisplayLimit = 80;
-    diaryData = data.entries || [];
+    const rawEntries = data.entries || [];
+    diaryData = typeof mergeEntriesWithPendingQueue === 'function'
+      ? mergeEntriesWithPendingQueue('diary', rawEntries, queue)
+      : rawEntries;
+    if (!q && !ym && sort === 'desc' && typeof saveOfflineCache === 'function') {
+      await saveOfflineCache('diary', {
+        entries: rawEntries,
+        yearCounts: data.yearCounts,
+        locationPresets: data.locationPresets,
+        locationHistory: data.locationHistory,
+      });
+    }
   }
   updatePeriodUi('diary', ym, q, sort);
   renderDiary();
   if (forceRenderNut || document.getElementById('view-nutrition').style.display !== 'none') {
     renderNutritionView();
   }
+  if (typeof renderOfflineStatusBar === 'function') await renderOfflineStatusBar();
 }
 
 function runDiaryServerQuery() {
@@ -236,8 +302,45 @@ async function saveInlineDiary(row, opts = {}) {
     body: newBody,
     location: newLocStr,
     locations: resolvedLocs,
+    baseUpdatedAt: prevEntry.updatedAt || '',
     clientRequestId: generateClientRequestId(),
   };
+
+  const optimisticInlineEntry = {
+    ...prevEntry,
+    title: newTitle,
+    body: newBody,
+    location: newLocStr,
+    locations: resolvedLocs,
+    _pendingSync: true,
+  };
+  const queueInlineOffline = async () => {
+    if (typeof enqueueOfflineOperation === 'function') {
+      await enqueueOfflineOperation({
+        kind: 'diary',
+        action: 'updateDiary',
+        localTempId: String(prevEntry.id || '').startsWith('temp-') ? String(prevEntry.id) : '',
+        row: prevEntry.row,
+        id: prevEntry.id,
+        baseUpdatedAt: prevEntry.updatedAt || '',
+        payload,
+        optimisticEntry: optimisticInlineEntry,
+      });
+    }
+    clearPendingDiaryDraft();
+    saveLocationToHistory(resolvedLocs);
+    diaryData[idx] = optimisticInlineEntry;
+    activeInlineEdit = null;
+    inlineDiaryLocations = [];
+    inlineDiaryOrigCoords = new Map();
+    renderDiary();
+    showToast('📤 オフラインのため送信キューに保存しました', 'info', null, 2800);
+  };
+
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    await queueInlineOffline();
+    return true;
+  }
 
   // 成功確認まで端末内（localStorage）に下書きを永続保持し、失敗しても入力を絶対に失わない
   const pendingOsmForSave = typeof takePendingOsmQueueItems === 'function' ? takePendingOsmQueueItems() : [];
@@ -246,6 +349,26 @@ async function saveInlineDiary(row, opts = {}) {
 
   try {
     const res = await apiPost('updateDiary', payload);
+    if (res && res.conflict) {
+      clearPendingDiaryDraft();
+      if (typeof enqueueOfflineOperation === 'function') {
+        const qItem = await enqueueOfflineOperation({
+          kind: 'diary',
+          action: 'updateDiary',
+          row: prevEntry.row,
+          id: prevEntry.id,
+          baseUpdatedAt: prevEntry.updatedAt || '',
+          payload,
+          optimisticEntry: optimisticInlineEntry,
+        });
+        qItem.status = 'conflict';
+        qItem.conflictServerEntry = res.serverEntry || null;
+        await idbPut('queue', qItem, 'queueId');
+        await renderOfflineStatusBar();
+        openConflictResolutionModal(qItem);
+      }
+      return false;
+    }
     if (!res || !res.ok) {
       throw new Error((res && res.error) || '通信エラー');
     }
@@ -260,6 +383,7 @@ async function saveInlineDiary(row, opts = {}) {
     inlineDiaryLocations = [];
     inlineDiaryOrigCoords = new Map();
     renderDiary();
+    if (typeof saveOfflineCache === 'function') saveOfflineCache('diary', { entries: diaryData });
     showToast('保存しました', 'success', null, 2000);
     if (pendingOsmForSave.length > 0 && typeof flushPendingOsmQueueItems === 'function') {
       flushPendingOsmQueueItems({
@@ -271,6 +395,10 @@ async function saveInlineDiary(row, opts = {}) {
     }
     return true;
   } catch (err) {
+    if (typeof isNetworkLikeError === 'function' && isNetworkLikeError(err)) {
+      await queueInlineOffline();
+      return true;
+    }
     const errMsg = (err && err.message) ? err.message : String(err);
     // 入力内容とインライン編集状態をそのまま保持し、明示的な赤エラー＋再送導線を出す
     showUnsentDiaryBar(errMsg);
@@ -687,11 +815,13 @@ function buildDiaryCardHtml(d) {
   const badgesRowHtml = (!isEditing && (locBadgesHtml || mealBadgeHtml || photoBadgeHtml))
     ? `<div class="meta-row compact-meta">${photoBadgeHtml}${locBadgesHtml}${mealBadgeHtml}</div>`
     : '';
+  const pendingBadgeHtml = d._pendingSync ? '<span class="pending-sync-badge">📤 未送信</span>' : '';
   return `
     <div class="card diary-card list-card compact-card" id="dcard-${rowNum}" onclick="onDiaryCardTap(${rowNum}, '${esc(d.id)}', event)">
       <div class="diary-card-head">
         <span class="card-date">${esc(formatDiaryDateLabel(d.date, d.weekday))}${esc(timeLabel)}</span>
         ${(!isEditing && cleanTitle) ? `<span class="card-title compact-title">${esc(cleanTitle)}</span>` : ''}
+        ${pendingBadgeHtml}
       </div>
       ${bodyHtml}
       ${badgesRowHtml}
@@ -959,12 +1089,98 @@ async function submitDiary() {
     payload.row = targetDiary.row;
     payload.id = targetDiary.id;
     payload.removeUrls = Array.from(removedPhotoUrls);
+    payload.baseUpdatedAt = targetDiary.updatedAt || '';
   }
   const actionName = isEdit ? 'updateDiary' : 'addDiary';
   const draftDate = dateVal;
   const draftEntryId = isEdit ? targetDiary.id : 'new';
   const prevAutoDraftKey = activeDiaryAutoDraftKey;
   const pendingOsmForSave = typeof takePendingOsmQueueItems === 'function' ? takePendingOsmQueueItems() : [];
+
+  const queueDiaryOffline = async (offlinePhotoList) => {
+    const queueId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    let photoIds = [];
+    let finalPhotos = offlinePhotoList;
+    if (Array.isArray(offlinePhotoList) && offlinePhotoList.length > 0 && typeof storeOfflinePhotosForQueue === 'function') {
+      const pRes = await storeOfflinePhotosForQueue(queueId, offlinePhotoList);
+      if (!pRes.ok && pRes.limitExceeded) {
+        const saveTextOnly = typeof confirm === 'function'
+          ? confirm(`${pRes.message}\n\n[OK]: 写真なしでテキストのみ保存\n[キャンセル]: 編集に戻る`)
+          : true;
+        if (!saveTextOnly) return { cancelled: true };
+        finalPhotos = [];
+      } else if (pRes.ok) {
+        photoIds = pRes.photoIds;
+      }
+    }
+    const queuePayload = { ...payload, photos: [] };
+    if (finalPhotos.length === 0) queuePayload.photos = [];
+    const tempKey = isEdit ? targetDiary.id : `temp-${Date.now()}`;
+    const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
+    const wd = weekdays[new Date(`${dateVal}T00:00:00+09:00`).getDay()] || '';
+    const optEntry = {
+      row: isEdit ? targetDiary.row : 0,
+      id: tempKey,
+      date: dateVal,
+      weekday: wd,
+      time: timeVal,
+      title: titleVal,
+      body,
+      location: payload.location,
+      locations: locsCopy,
+      imageCount: isEdit ? (targetDiary.imageCount || 0) + finalPhotos.length : finalPhotos.length,
+      imageUrls: isEdit ? (targetDiary.imageUrls || []) : [],
+      imageIds: isEdit ? (targetDiary.imageIds || []) : [],
+      mealType: payload.mealType,
+      calories: payload.calories !== '' ? Number(payload.calories) : '',
+      protein: payload.protein !== '' ? Number(payload.protein) : '',
+      fat: payload.fat !== '' ? Number(payload.fat) : '',
+      carbs: payload.carbs !== '' ? Number(payload.carbs) : '',
+      nutritionAdvice: payload.nutritionAdvice,
+      updatedAt: isEdit ? (targetDiary.updatedAt || '') : '',
+      _pendingSync: true,
+    };
+    if (typeof enqueueOfflineOperation === 'function') {
+      await enqueueOfflineOperation({
+        queueId,
+        kind: 'diary',
+        action: actionName,
+        localTempId: String(tempKey).startsWith('temp-') ? String(tempKey) : '',
+        row: isEdit ? targetDiary.row : 0,
+        id: isEdit ? targetDiary.id : '',
+        baseUpdatedAt: isEdit ? (targetDiary.updatedAt || '') : '',
+        payload: queuePayload,
+        photoIds,
+        optimisticEntry: optEntry,
+      });
+    }
+    clearPendingDiaryDraft();
+    clearDiaryAutoDraft(draftDate, draftEntryId, prevAutoDraftKey);
+    editingDiary = null;
+    diaryEditSnapshot = null;
+    closeModals(true);
+    if (isEdit) {
+      const idx = diaryData.findIndex(x => (targetDiary.row && x.row === targetDiary.row) || String(x.id) === String(targetDiary.id));
+      if (idx >= 0) diaryData[idx] = optEntry;
+    } else {
+      diaryData.unshift(optEntry);
+      switchTab('diary', { skipUnsavedCheck: true });
+    }
+    renderDiary();
+    if (activeDetailView && activeDetailView.type === 'diary' && isEdit) {
+      renderDiaryDetailView(optEntry);
+    }
+    if (document.getElementById('view-nutrition').style.display !== 'none') renderNutritionView();
+    if (typeof saveOfflineCache === 'function') await saveOfflineCache('diary', { entries: diaryData });
+    showToast('📤 オフラインのため送信キューに保存しました', 'info', null, 3000);
+    return { queued: true };
+  };
+
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    await queueDiaryOffline(photos);
+    return;
+  }
+
   // サーバー保存成功まで自動下書きも確実に保持（失敗時はそのまま残る）
   saveDiaryAutoDraftNow({ force: true });
   // 成功が確認できるまで端末内（localStorage）に下書きを永続保持
@@ -1016,6 +1232,26 @@ async function submitDiary() {
   const sendDiary = async () => {
     try {
       const res = await apiPost(actionName, payload);
+      if (res && res.conflict) {
+        clearPendingDiaryDraft();
+        if (typeof enqueueOfflineOperation === 'function') {
+          const qItem = await enqueueOfflineOperation({
+            kind: 'diary',
+            action: actionName,
+            row: isEdit ? targetDiary.row : 0,
+            id: isEdit ? targetDiary.id : '',
+            baseUpdatedAt: isEdit ? (targetDiary.updatedAt || '') : '',
+            payload,
+            optimisticEntry: optimisticItem,
+          });
+          qItem.status = 'conflict';
+          qItem.conflictServerEntry = res.serverEntry || null;
+          await idbPut('queue', qItem, 'queueId');
+          await renderOfflineStatusBar();
+          openConflictResolutionModal(qItem);
+        }
+        return;
+      }
       if (!res || !res.ok) throw new Error((res && res.error) || '保存に失敗しました');
       clearPendingDiaryDraft();
       clearDiaryAutoDraft(draftDate, draftEntryId, prevAutoDraftKey);
@@ -1032,6 +1268,7 @@ async function submitDiary() {
           renderDiaryDetailView(res.entry);
         }
         if (document.getElementById('view-nutrition').style.display !== 'none') renderNutritionView();
+        if (typeof saveOfflineCache === 'function') saveOfflineCache('diary', { entries: diaryData });
       }
       showToast('保存しました', 'success', null, 2000);
       if (pendingOsmForSave.length > 0 && typeof flushPendingOsmQueueItems === 'function') {
@@ -1043,6 +1280,10 @@ async function submitDiary() {
         });
       }
     } catch (err) {
+      if (typeof isNetworkLikeError === 'function' && isNetworkLikeError(err)) {
+        const qOutcome = await queueDiaryOffline(photos);
+        if (qOutcome && qOutcome.queued) return;
+      }
       const errMsg = (err && err.message) ? err.message : String(err);
       diaryData = snapshot;
       renderDiary();
@@ -1063,6 +1304,10 @@ async function submitDiary() {
 
 async function deleteCurrentDiary() {
   if (!editingDiary) return;
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    if (typeof showOfflineUnsupportedNotice === 'function') showOfflineUnsupportedNotice('日記の削除');
+    return;
+  }
   if (!confirm(`「${editingDiary.date} ${editingDiary.title || '(無題)'}」を削除しますか？（元に戻せません）`)) return;
   const target = editingDiary;
   const snapshot = diaryData.map(x => ({ ...x }));

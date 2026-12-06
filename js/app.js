@@ -278,11 +278,27 @@ window.onload = () => {
     navigator.serviceWorker.register(`./sw.js?v=${encodeURIComponent(APP_VERSION)}`).catch(() => {});
   }
   checkForUpdate();
+  if (typeof renderOfflineStatusBar === 'function') renderOfflineStatusBar();
+  if (typeof flushOfflineQueue === 'function') flushOfflineQueue();
   switchTab('diary');
 };
 
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('online', () => {
+    if (typeof renderOfflineStatusBar === 'function') renderOfflineStatusBar();
+    if (typeof flushOfflineQueue === 'function') flushOfflineQueue();
+  });
+  window.addEventListener('offline', () => {
+    if (typeof renderOfflineStatusBar === 'function') renderOfflineStatusBar();
+  });
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') checkForUpdate();
+  if (document.visibilityState === 'visible') {
+    checkForUpdate();
+    if (typeof renderOfflineStatusBar === 'function') renderOfflineStatusBar();
+    if (typeof flushOfflineQueue === 'function') flushOfflineQueue();
+  }
 });
 
 async function checkForUpdate() {

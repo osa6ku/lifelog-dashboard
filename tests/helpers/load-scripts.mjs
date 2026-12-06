@@ -97,6 +97,7 @@ export function loadFrontendContext(overrides = {}) {
   const files = overrides.files || [
     'js/config.js',
     'js/api.js',
+    'js/offline.js',
     'js/location.js',
     'js/search.js',
     'js/watch.js',

@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.50.1</title>
+  <title>ライフログ・ダッシュボード v1.51.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.50.1</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.51.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -34,6 +34,13 @@
 </header>
 <div id="update-banner" class="update-banner" onclick="forceAppUpdate()">
   ✨ 新しいバージョン（<span id="new-ver-label"></span>）があります — タップして更新
+</div>
+<div id="offline-status-bar" class="offline-status-bar">
+  <span id="offline-status-msg"></span>
+  <div class="offline-status-actions">
+    <button type="button" class="btn-sm primary" id="btn-offline-retry" onclick="flushOfflineQueue({ manual: true })" style="display:none;">🔄 再送</button>
+    <button type="button" class="btn-sm" id="btn-offline-conflict" style="display:none;">⚠️ 解決</button>
+  </div>
 </div>
 <div id="cross-search-return-bar" class="cross-return-bar">
   <button type="button" class="cross-return-btn" id="cross-search-return-btn" onclick="returnToCrossSearchResults()">← 検索結果に戻る</button>
@@ -504,6 +511,28 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="modal-conflict" style="z-index:95;">
+  <div class="modal" style="max-height:88vh;">
+    <div class="modal-title"><span>⚠️ 他の端末で更新されています</span><button type="button" class="btn-sm" onclick="closeConflictResolutionModal()">✕</button></div>
+    <div id="conflict-item-title" style="font-weight:700;font-size:15px;margin-bottom:4px;"></div>
+    <div id="conflict-server-time" style="font-size:12px;color:#6b7280;margin-bottom:10px;"></div>
+    <div class="conflict-preview-grid">
+      <div class="conflict-preview-box mine">
+        <div class="conflict-preview-label">📝 あなたの入力内容</div>
+        <pre id="conflict-mine-preview" class="conflict-preview-pre"></pre>
+      </div>
+      <div class="conflict-preview-box server">
+        <div class="conflict-preview-label">☁️ サーバー側の最新内容</div>
+        <pre id="conflict-server-preview" class="conflict-preview-pre"></pre>
+      </div>
+    </div>
+    <div class="conflict-actions">
+      <button type="button" class="btn-big primary" id="btn-conflict-overwrite" onclick="resolveConflictOverwriteMine()">自分の内容で上書き</button>
+      <button type="button" class="btn-big" id="btn-conflict-adopt" style="background:#4b5563;" onclick="resolveConflictAdoptServer()">サーバー版を採用（自分の入力をコピー）</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast-box" class="toast-box">
   <span id="toast-msg"></span>
   <button id="toast-retry" class="toast-retry" style="display:none;">再試行</button>
@@ -513,6 +542,7 @@
   <script src="./vendor/leaflet/leaflet.js"></script>
   <script src="./js/config.js"></script>
   <script src="./js/api.js"></script>
+  <script src="./js/offline.js"></script>
   <script src="./js/location.js"></script>
   <script src="./js/search.js"></script>
   <script src="./js/watch.js"></script>

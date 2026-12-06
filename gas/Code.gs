@@ -91,6 +91,7 @@ function doPost(e) {
     if (action === 'applyWikiCandidate') return jsonResponse_(applyWatchWikiCandidate(p));
     if (action === 'addDiary') return jsonResponse_(addDiaryEntry(p));
     if (action === 'updateDiary') return jsonResponse_(updateDiaryEntry(p));
+    if (action === 'uploadDiaryPhoto') return jsonResponse_(uploadDiaryPhotoAction(p));
     if (action === 'syncDiaryDoc') return jsonResponse_(syncDiaryDocAction(p));
     if (action === 'deleteDiary') return jsonResponse_(deleteDiaryEntry(p));
     if (action === 'analyzeMeal') return jsonResponse_(analyzeMealEntry(p));
@@ -302,6 +303,81 @@ function buildYearCounts_(entries, dateField) {
   return Object.keys(counts)
     .map(y => ({ year: Number(y), count: counts[y] }))
     .sort((a, b) => b.year - a.year);
+}
+
+const IDEMPOTENCY_PROP_KEY_ = 'IDEMPOTENCY_RECEIPTS_V1';
+
+/**
+ * clientRequestId による二重登録防止レシートを取得する（3-73）。
+ */
+function getClientRequestReceipt_(scope, clientReqId) {
+  const id = String(clientReqId || '').trim();
+  if (!id) return null;
+  const fullKey = `${scope}_${id}`;
+  try {
+    if (typeof CacheService !== 'undefined' && CacheService.getScriptCache) {
+      const cached = CacheService.getScriptCache().get(fullKey);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (parsed && parsed.ok) return parsed;
+      }
+    }
+  } catch (_) {}
+  try {
+    if (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties) {
+      const raw = PropertiesService.getScriptProperties().getProperty(IDEMPOTENCY_PROP_KEY_);
+      if (raw) {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) {
+          const hit = list.find(x => x && x.k === fullKey);
+          if (hit && hit.v && hit.v.ok) return hit.v;
+        }
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+/**
+ * clientRequestId による二重登録防止レシートを保存する（直近40件保持）。
+ */
+function saveClientRequestReceipt_(scope, clientReqId, resultObj) {
+  const id = String(clientReqId || '').trim();
+  if (!id || !resultObj || !resultObj.ok) return;
+  const fullKey = `${scope}_${id}`;
+  const slim = Object.assign({}, resultObj);
+  try {
+    if (typeof CacheService !== 'undefined' && CacheService.getScriptCache) {
+      CacheService.getScriptCache().put(fullKey, JSON.stringify(slim), 21600);
+    }
+  } catch (_) {}
+  try {
+    if (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties) {
+      const props = PropertiesService.getScriptProperties();
+      const raw = props.getProperty(IDEMPOTENCY_PROP_KEY_);
+      let list = [];
+      try {
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) list = parsed;
+      } catch (_) {}
+      list = list.filter(x => x && x.k !== fullKey);
+      list.push({ k: fullKey, v: slim });
+      if (list.length > 40) list = list.slice(list.length - 40);
+      props.setProperty(IDEMPOTENCY_PROP_KEY_, JSON.stringify(list));
+    }
+  } catch (_) {}
+}
+
+/**
+ * 更新競合判定（3-73）:
+ * baseUpdatedAt または serverUpdatedAt が空欄の場合は非競合、両方非空で server > base の場合のみ競合。
+ */
+function hasUpdatedAtConflict_(baseUpdatedAt, serverUpdatedAt, force) {
+  if (force) return false;
+  const base = String(baseUpdatedAt || '').trim();
+  const server = String(serverUpdatedAt || '').trim();
+  if (!base || !server) return false;
+  return server > base;
 }
 
 // ============================================================================

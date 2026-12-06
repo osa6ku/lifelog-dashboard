@@ -506,6 +506,11 @@ function extractUrlsFromWatchMemo_(rawMemo, existingRelatedUrl) {
 }
 
 function addWatchEntry(payload) {
+  const clientReqId = String((payload && payload.clientRequestId) || '').trim();
+  if (clientReqId) {
+    const receipt = getClientRequestReceipt_('watch_add', clientReqId);
+    if (receipt) return Object.assign({}, receipt, { deduplicated: true });
+  }
   const ss = SpreadsheetApp.openById(WATCH_SS_ID);
   const sheet = ss.getSheetByName(SHEET_NAME);
   const lastRow = sheet.getLastRow();
@@ -552,7 +557,11 @@ function addWatchEntry(payload) {
   }
   const readWidth = Math.max(15, updatedAtCol);
   const r = sheet.getRange(insertedRow, 1, 1, readWidth).getValues()[0];
-  return { ok: true, row: insertedRow, entry: formatWatchRow_(insertedRow, r, updatedAtCol) };
+  const result = { ok: true, row: insertedRow, entry: formatWatchRow_(insertedRow, r, updatedAtCol) };
+  if (clientReqId) {
+    saveClientRequestReceipt_('watch_add', clientReqId, result);
+  }
+  return result;
 }
 
 
@@ -590,6 +599,17 @@ function updateWatchCard(payload) {
     const row = resolveRowByIdOrIndex_(sheet, COL.ID, payload.row, payload.id);
     if (row < 2) return { notFound: true };
 
+    const lc = typeof sheet.getLastColumn === 'function' ? Math.max(15, Number(sheet.getLastColumn() || 15)) : 15;
+    let existingUpdatedAtCol = findWatchUpdatedAtCol_(sheet.getRange(1, 1, 1, lc).getValues()[0]);
+    if (!payload.skipUpdatedAt && payload.baseUpdatedAt !== undefined) {
+      const readWidth = Math.max(15, existingUpdatedAtCol);
+      const curRow = sheet.getRange(row, 1, 1, readWidth).getValues()[0];
+      const currentUpdatedAt = existingUpdatedAtCol > 0 ? formatWatchUpdatedAtVal_(curRow[existingUpdatedAtCol - 1]) : '';
+      if (hasUpdatedAtConflict_(payload.baseUpdatedAt, currentUpdatedAt, Boolean(payload.force))) {
+        return { conflict: true, serverEntry: formatWatchRow_(row, curRow, existingUpdatedAtCol) };
+      }
+    }
+
     if (payload.status !== undefined) {
       sheet.getRange(row, COL.STATUS).setValue(payload.status);
     }
@@ -618,9 +638,10 @@ function updateWatchCard(payload) {
       const lc = Math.max(15, Number(sheet.getLastColumn() || 15));
       updatedAtCol = findWatchUpdatedAtCol_(sheet.getRange(1, 1, 1, lc).getValues()[0]);
     }
-    return { notFound: false, sheet, row, updatedAtCol };
+    return { notFound: false, conflict: false, sheet, row, updatedAtCol };
   }, { label: 'updateWatchCard' });
   if (res.notFound) return { ok: false, error: 'Watch entry not found' };
+  if (res.conflict) return { ok: false, conflict: true, serverEntry: res.serverEntry };
 
   if (payload.runWiki) {
     enrichRow_(res.sheet, res.row);
@@ -636,7 +657,16 @@ function updateWatchFull(payload) {
     const row = resolveRowByIdOrIndex_(sheet, COL.ID, payload.row, payload.id);
     if (row < 2) return { notFound: true };
 
-    const cur = sheet.getRange(row, 1, 1, 15).getValues()[0];
+    const lc = typeof sheet.getLastColumn === 'function' ? Math.max(15, Number(sheet.getLastColumn() || 15)) : 15;
+    const existingUpdatedAtCol = findWatchUpdatedAtCol_(sheet.getRange(1, 1, 1, lc).getValues()[0]);
+    const readWidth = Math.max(15, existingUpdatedAtCol);
+    const cur = sheet.getRange(row, 1, 1, readWidth).getValues()[0];
+    if (!payload.skipUpdatedAt && payload.baseUpdatedAt !== undefined) {
+      const currentUpdatedAt = existingUpdatedAtCol > 0 ? formatWatchUpdatedAtVal_(cur[existingUpdatedAtCol - 1]) : '';
+      if (hasUpdatedAtConflict_(payload.baseUpdatedAt, currentUpdatedAt, Boolean(payload.force))) {
+        return { conflict: true, serverEntry: formatWatchRow_(row, cur, existingUpdatedAtCol) };
+      }
+    }
     const title = payload.title !== undefined ? sanitizeHtmlText_(payload.title) : String(cur[COL.TITLE - 1] || '');
     const baseRelatedUrl = payload.relatedUrl !== undefined ? String(payload.relatedUrl || '') : String(cur[COL.RELATED_URL - 1] || '');
     let memo = String(cur[COL.MEMO - 1] || '');
@@ -675,9 +705,10 @@ function updateWatchFull(payload) {
       const lc = Math.max(15, Number(sheet.getLastColumn() || 15));
       updatedAtCol = findWatchUpdatedAtCol_(sheet.getRange(1, 1, 1, lc).getValues()[0]);
     }
-    return { notFound: false, sheet, row, updatedAtCol };
+    return { notFound: false, conflict: false, sheet, row, updatedAtCol };
   }, { label: 'updateWatchFull' });
   if (res.notFound) return { ok: false, error: 'Watch entry not found' };
+  if (res.conflict) return { ok: false, conflict: true, serverEntry: res.serverEntry };
 
   if (payload.runWiki) {
     enrichRow_(res.sheet, res.row);

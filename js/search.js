@@ -144,6 +144,10 @@ function dismissCrossSearchReturnBar() {
 }
 
 function openCrossSearch(initialQ) {
+  if (typeof isAppOffline === 'function' && isAppOffline()) {
+    if (typeof showOfflineUnsupportedNotice === 'function') showOfflineUnsupportedNotice('横断検索');
+    return;
+  }
   const input = document.getElementById('cross-search-input');
   const q = String(initialQ || '').trim();
   input.value = q;

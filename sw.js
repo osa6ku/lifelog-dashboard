@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifelog-dashboard-v1.50.1';
+const CACHE_NAME = 'lifelog-dashboard-v1.51.0';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const SHELL_ASSETS = [
   './vendor/leaflet/leaflet.js',
   './js/config.js',
   './js/api.js',
+  './js/offline.js',
   './js/location.js',
   './js/search.js',
   './js/watch.js',
