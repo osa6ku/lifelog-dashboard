@@ -1,10 +1,10 @@
 {
   "name": "lifelog-dashboard",
-  "version": "1.54.0",
+  "version": "1.55.0",
   "private": true,
   "description": "Lifelog Dashboard (GitHub Pages PWA + GAS)",
   "scripts": {
-    "lint": "eslint js/*.js sw.js gas/*.gs tests/*.mjs",
+    "lint": "eslint js/*.js sw.js gas/*.gs tests/*.mjs scripts/*.mjs",
     "syntax": "node scripts/check-syntax.mjs",
     "test": "node --test tests/*.test.mjs",
     "check": "npm run syntax && npm run lint && npm test"

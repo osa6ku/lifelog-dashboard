@@ -105,6 +105,8 @@ function doPost(e) {
     if (action === 'batchUpdateWatchMemos') return jsonResponse_(batchUpdateWatchMemos(p));
     if (action === 'enqueueOsmNode') return jsonResponse_(enqueueOsmNode_(p));
     if (action === 'backfillSpotCoords') return jsonResponse_(backfillSameNameSpotCoords_(p));
+    if (action === 'backfillDiaryPhotoExif') return jsonResponse_(backfillDiaryPhotoExifTimestamps(p));
+    if (action === 'batchBackfillDiaryImageTimestamps') return jsonResponse_(batchBackfillDiaryImageTimestamps(p));
     return jsonResponse_({ ok: false, error: 'Unknown action: ' + action });
   } catch (err) {
     console.error('[doPost error]', {

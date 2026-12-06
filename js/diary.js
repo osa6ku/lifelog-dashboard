@@ -1124,7 +1124,11 @@ async function submitDiary() {
       const okToProceed = confirm(`以下の写真はブラウザで変換できなかったためスキップされます（HEIC非対応環境など）:\n${skippedFiles.join(', ')}\n\nこのまま本文・位置情報を保存しますか？`);
       if (!okToProceed) return;
     }
-    photos.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    photos.sort((a, b) => {
+      const ta = typeof parsePhotoTimestampMs === 'function' ? (parsePhotoTimestampMs(a && a.ts) || 0) : Number((a && a.ts) || 0);
+      const tb = typeof parsePhotoTimestampMs === 'function' ? (parsePhotoTimestampMs(b && b.ts) || 0) : Number((b && b.ts) || 0);
+      return tb - ta;
+    });
   } finally {
     btn.disabled = false;
     btn.textContent = origLabel;
@@ -1185,6 +1189,24 @@ async function submitDiary() {
     const tempKey = isEdit ? targetDiary.id : `temp-${Date.now()}`;
     const weekdays = ['日', '月', '火', '水', '木', '金', '土'];
     const wd = weekdays[new Date(`${dateVal}T00:00:00+09:00`).getDay()] || '';
+    const buildKeptMediaForEdit = () => {
+      if (!isEdit || !targetDiary) return { urls: [], ids: [], timestamps: [] };
+      const origUrls = Array.isArray(targetDiary.imageUrls) ? targetDiary.imageUrls : [];
+      const origIds = Array.isArray(targetDiary.imageIds) ? targetDiary.imageIds : [];
+      const origStamps = Array.isArray(targetDiary.imageTimestamps) ? targetDiary.imageTimestamps : [];
+      const hasStamps = origStamps.length > 0;
+      const urls = [];
+      const ids = [];
+      const timestamps = [];
+      origUrls.forEach((u, i) => {
+        if (removedPhotoUrls.has(u)) return;
+        urls.push(u);
+        if (origIds[i]) ids.push(origIds[i]);
+        if (hasStamps) timestamps.push(origStamps[i] !== undefined ? origStamps[i] : null);
+      });
+      return { urls, ids, timestamps };
+    };
+    const keptMedia = buildKeptMediaForEdit();
     const optEntry = {
       row: isEdit ? targetDiary.row : 0,
       id: tempKey,
@@ -1195,9 +1217,10 @@ async function submitDiary() {
       body,
       location: payload.location,
       locations: locsCopy,
-      imageCount: isEdit ? (targetDiary.imageCount || 0) + finalPhotos.length : finalPhotos.length,
-      imageUrls: isEdit ? (targetDiary.imageUrls || []) : [],
-      imageIds: isEdit ? (targetDiary.imageIds || []) : [],
+      imageCount: isEdit ? keptMedia.urls.length + finalPhotos.length : finalPhotos.length,
+      imageUrls: keptMedia.urls,
+      imageIds: keptMedia.ids,
+      imageTimestamps: keptMedia.timestamps,
       mealType: payload.mealType,
       calories: payload.calories !== '' ? Number(payload.calories) : '',
       protein: payload.protein !== '' ? Number(payload.protein) : '',
@@ -1258,6 +1281,23 @@ async function submitDiary() {
   const wd = weekdays[new Date(`${dateVal}T00:00:00+09:00`).getDay()] || '';
   const snapshot = diaryData.map(x => ({ ...x }));
   const tempKey = isEdit ? targetDiary.id : `temp-${Date.now()}`;
+  const keptOnlineMedia = (() => {
+    if (!isEdit || !targetDiary) return { urls: [], ids: [], timestamps: [] };
+    const origUrls = Array.isArray(targetDiary.imageUrls) ? targetDiary.imageUrls : [];
+    const origIds = Array.isArray(targetDiary.imageIds) ? targetDiary.imageIds : [];
+    const origStamps = Array.isArray(targetDiary.imageTimestamps) ? targetDiary.imageTimestamps : [];
+    const hasStamps = origStamps.length > 0;
+    const urls = [];
+    const ids = [];
+    const timestamps = [];
+    origUrls.forEach((u, i) => {
+      if (removedPhotoUrls.has(u)) return;
+      urls.push(u);
+      if (origIds[i]) ids.push(origIds[i]);
+      if (hasStamps) timestamps.push(origStamps[i] !== undefined ? origStamps[i] : null);
+    });
+    return { urls, ids, timestamps };
+  })();
   const optimisticItem = {
     row: isEdit ? targetDiary.row : 0,
     id: tempKey,
@@ -1268,9 +1308,10 @@ async function submitDiary() {
     body,
     location: payload.location,
     locations: locsCopy,
-    imageCount: isEdit ? (targetDiary.imageCount || 0) + photos.length : photos.length,
-    imageUrls: isEdit ? (targetDiary.imageUrls || []) : [],
-    imageIds: isEdit ? (targetDiary.imageIds || []) : [],
+    imageCount: isEdit ? keptOnlineMedia.urls.length + photos.length : photos.length,
+    imageUrls: keptOnlineMedia.urls,
+    imageIds: keptOnlineMedia.ids,
+    imageTimestamps: keptOnlineMedia.timestamps,
     mealType: payload.mealType,
     calories: payload.calories !== '' ? Number(payload.calories) : '',
     protein: payload.protein !== '' ? Number(payload.protein) : '',

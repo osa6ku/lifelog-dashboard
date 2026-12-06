@@ -252,6 +252,20 @@ async function getOfflinePhotoStats() {
   return { count: all.length, totalBytes, items: all };
 }
 
+function normalizeOfflinePhotoTs(rawTs) {
+  if (rawTs === null || rawTs === undefined || rawTs === '' || rawTs === false) return null;
+  if (typeof rawTs === 'number') {
+    return isFinite(rawTs) && rawTs > 0 ? rawTs : null;
+  }
+  const s = String(rawTs).trim();
+  if (!s || s === '0') return null;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    return isFinite(n) && n > 0 ? n : null;
+  }
+  return s;
+}
+
 async function storeOfflinePhotosForQueue(queueId, photos) {
   const arr = Array.isArray(photos) ? photos : [];
   if (arr.length === 0) return { ok: true, photoIds: [] };
@@ -282,7 +296,7 @@ async function storeOfflinePhotosForQueue(queueId, photos) {
       queueId,
       name: String(p.name || `photo_${i + 1}.jpg`),
       base64: p.base64,
-      ts: Number(p.ts || Date.now()),
+      ts: normalizeOfflinePhotoTs(p.ts),
       bytes,
     }, 'photoId');
     photoIds.push(photoId);
@@ -459,15 +473,21 @@ async function uploadQueueItemPhotos(item) {
   for (const pid of item.photoIds) {
     const pRec = await idbGet('photos', pid);
     if (!pRec || !pRec.base64) continue;
+    const retainedTs = normalizeOfflinePhotoTs(pRec.ts);
     const upRes = await apiPost('uploadDiaryPhoto', {
       date: dateStr,
       clientRequestId: pid,
-      photo: { name: pRec.name, base64: pRec.base64, ts: pRec.ts },
+      photo: { name: pRec.name, base64: pRec.base64, ts: retainedTs },
     });
     if (!upRes || !upRes.ok || !upRes.fileId) {
       throw new Error((upRes && upRes.error) || 'オフライン写真のアップロードに失敗しました');
     }
-    uploaded.push({ fileId: upRes.fileId, name: upRes.name, url: upRes.url });
+    uploaded.push({
+      fileId: upRes.fileId,
+      name: upRes.name,
+      url: upRes.url,
+      ts: upRes.ts !== undefined ? upRes.ts : retainedTs,
+    });
   }
   return uploaded;
 }

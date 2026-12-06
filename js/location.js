@@ -2471,7 +2471,40 @@ function generateDiaryTimelineDraft(locations) {
 }
 
 /**
- * 3-76: 写真（ts: epoch ms）を滞在の半開区間 [開始, 次の別地点の開始) へ紐づける純粋関数。
+ * 3-76b: 写真撮影時刻（エポックミリ秒 / JST "YYYY-MM-DD HH:MM:SS" / ISO 8601）をエポックミリ秒へ正規化する。
+ */
+function parsePhotoTimestampMs(rawTs) {
+  if (rawTs === null || rawTs === undefined || rawTs === '' || rawTs === false) return null;
+  if (typeof rawTs === 'number') {
+    return isFinite(rawTs) && rawTs > 0 ? rawTs : null;
+  }
+  const s = String(rawTs).trim();
+  if (!s || s === '0') return null;
+  if (/^\d{10,15}$/.test(s)) {
+    const n = Number(s);
+    if (!isFinite(n) || n <= 0) return null;
+    return s.length === 10 ? n * 1000 : n;
+  }
+  // JST / ローカル日時文字列（"YYYY-MM-DD HH:MM:SS" / "YYYY:MM:DD HH:MM:SS" / "YYYY-MM-DD HH:MM"）
+  const localMatch = s.match(/^(\d{4})[-:](\d{2})[-:](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (localMatch) {
+    const yyyy = Number(localMatch[1]);
+    const mo = Number(localMatch[2]);
+    const dd = Number(localMatch[3]);
+    const hh = Number(localMatch[4]);
+    const mi = Number(localMatch[5]);
+    const ss = Number(localMatch[6] || 0);
+    if (yyyy < 1900 || mo < 1 || mo > 12 || dd < 1 || dd > 31 || hh > 23 || mi > 59 || ss > 59) return null;
+    const dt = new Date(yyyy, mo - 1, dd, hh, mi, ss);
+    if (dt.getFullYear() !== yyyy || dt.getMonth() !== mo - 1 || dt.getDate() !== dd) return null;
+    return dt.getTime();
+  }
+  const parsed = Date.parse(s);
+  return isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * 3-76: 写真（ts: epoch ms または日時文字列）を滞在の半開区間 [開始, 次の別地点の開始) へ紐づける純粋関数。
  * 最終地点は開始〜23:59、最初の地点より前の写真・時刻なし写真は紐づけない。
  * 返り値: Map<step, photo[]>
  */
@@ -2481,8 +2514,8 @@ function matchPhotosToTimelineStays(model, photos, opts = {}) {
   if (stays.length === 0 || !Array.isArray(photos)) return result;
   const dateStr = String(opts.dateStr || '').trim();
   photos.forEach(photo => {
-    const tsNum = Number(photo && photo.ts);
-    if (!photo || !isFinite(tsNum) || tsNum <= 0) return;
+    const tsNum = parsePhotoTimestampMs(photo && photo.ts);
+    if (!photo || tsNum === null) return;
     const dt = new Date(tsNum);
     if (isNaN(dt.getTime())) return;
     if (dateStr) {
@@ -2504,7 +2537,7 @@ function matchPhotosToTimelineStays(model, photos, opts = {}) {
 }
 
 /**
- * 写真の撮影時刻取得（段階実装・案A）: entry.imageTimestamps[]（imageIds と同順）または entry.photos[{fileId, ts}] があれば採用。
+ * 写真の撮影時刻取得（3-76 / 3-76b）: entry.imageTimestamps[]（imageIds と同順）または entry.photos[{fileId, ts}] を参照。
  */
 function getDiaryPhotoTimeInfos(entry) {
   if (!entry) return [];
@@ -2519,11 +2552,11 @@ function getDiaryPhotoTimeInfos(entry) {
   ids.forEach((rawId, idx) => {
     const fileId = String(rawId || '').trim();
     if (!fileId) return;
-    const ts = byPhotos.has(fileId) ? byPhotos.get(fileId) : stamps[idx];
+    const rawTs = byPhotos.has(fileId) ? byPhotos.get(fileId) : stamps[idx];
     out.push({
       fileId,
       driveUrl: String(urls[idx] || '').trim() || `https://drive.google.com/file/d/${fileId}/view`,
-      ts: Number(ts) > 0 ? Number(ts) : null,
+      ts: parsePhotoTimestampMs(rawTs),
     });
   });
   return out;

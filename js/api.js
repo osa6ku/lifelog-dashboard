@@ -397,7 +397,218 @@ function highlightElement(el) {
 }
 
 
-function resizeImageToJpgBase64(file, maxDim, quality) {
+// ============================================================
+// 3-76b: 軽量自前 JPEG EXIF 撮影時刻パーサ（外部ライブラリ不要）
+// 優先順: DateTimeOriginal (0x9003) → DateTimeDigitized (0x9004) → DateTime (0x0132)
+// ============================================================
+
+function toExifDataView(bufferLike) {
+  if (!bufferLike || typeof bufferLike !== 'object') return null;
+  try {
+    if (ArrayBuffer.isView(bufferLike)) {
+      return new DataView(bufferLike.buffer, bufferLike.byteOffset, bufferLike.byteLength);
+    }
+    if (Object.prototype.toString.call(bufferLike) === '[object ArrayBuffer]' || typeof bufferLike.byteLength === 'number') {
+      return new DataView(bufferLike);
+    }
+  } catch (_) { /* ignore invalid buffer */ }
+  return null;
+}
+
+function normalizeExifOffsetString(rawOffset) {
+  const s = String(rawOffset || '').trim();
+  if (!s) return '';
+  if (/^Z$/i.test(s)) return 'Z';
+  const m = s.match(/^([+-])(\d{2}):?(\d{2})$/);
+  if (!m) return '';
+  const hh = Number(m[2]);
+  const mm = Number(m[3]);
+  if (hh > 14 || mm > 59) return '';
+  return `${m[1]}${m[2]}:${m[3]}`;
+}
+
+function parseExifDateTimeString(rawDt, rawOffset) {
+  const s = String(rawDt || '').replace(/\0+$/, '').trim();
+  const m = s.match(/^(\d{4})[:\-/](\d{2})[:\-/](\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const yyyy = Number(m[1]);
+  const mo = Number(m[2]);
+  const dd = Number(m[3]);
+  const hh = Number(m[4]);
+  const mi = Number(m[5]);
+  const ss = Number(m[6]);
+  if (yyyy < 1900 || yyyy > 2100 || mo < 1 || mo > 12 || dd < 1 || dd > 31) return null;
+  if (hh < 0 || hh > 23 || mi < 0 || mi > 59 || ss < 0 || ss > 59) return null;
+
+  // カレンダー日付の妥当性確認（2月31日等を除外）
+  const calCheck = new Date(yyyy, mo - 1, dd, hh, mi, ss);
+  if (calCheck.getFullYear() !== yyyy || calCheck.getMonth() !== mo - 1 || calCheck.getDate() !== dd) {
+    return null;
+  }
+
+  const normOffset = normalizeExifOffsetString(rawOffset);
+  if (normOffset) {
+    const iso = `${String(yyyy).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(dd).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}:${String(ss).padStart(2, '0')}${normOffset}`;
+    const parsed = Date.parse(iso);
+    if (isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const localMs = calCheck.getTime();
+  return isFinite(localMs) && localMs > 0 ? localMs : null;
+}
+
+function readExifAsciiField(view, tiffStart, segEnd, littleEndian, entryPos, count) {
+  if (count <= 0 || count > 64) return '';
+  let valPos;
+  if (count <= 4) {
+    valPos = entryPos + 8;
+  } else {
+    const rel = view.getUint32(entryPos + 8, littleEndian);
+    valPos = tiffStart + rel;
+  }
+  if (valPos < tiffStart || valPos + count > segEnd) return '';
+  let out = '';
+  for (let i = 0; i < count; i++) {
+    const b = view.getUint8(valPos + i);
+    if (b === 0) break;
+    if (b >= 0x20 && b <= 0x7e) out += String.fromCharCode(b);
+  }
+  return out.trim();
+}
+
+function readExifIfdEntries(view, tiffStart, segEnd, littleEndian, relOffset) {
+  const tiffLen = segEnd - tiffStart;
+  if (relOffset < 8 || relOffset + 2 > tiffLen) return null;
+  const entryCount = view.getUint16(tiffStart + relOffset, littleEndian);
+  const maxEntries = Math.min(entryCount, 512);
+  const tags = {};
+  for (let i = 0; i < maxEntries; i++) {
+    const entryPos = tiffStart + relOffset + 2 + i * 12;
+    if (entryPos + 12 > segEnd) break;
+    const tag = view.getUint16(entryPos, littleEndian);
+    const type = view.getUint16(entryPos + 2, littleEndian);
+    const count = view.getUint32(entryPos + 4, littleEndian);
+    if (type === 2) {
+      const str = readExifAsciiField(view, tiffStart, segEnd, littleEndian, entryPos, count);
+      if (str) tags[tag] = str;
+    } else if (tag === 0x8769 && count === 1) {
+      if (type === 4) {
+        tags[tag] = view.getUint32(entryPos + 8, littleEndian);
+      } else if (type === 3) {
+        tags[tag] = view.getUint16(entryPos + 8, littleEndian);
+      }
+    }
+  }
+  return tags;
+}
+
+function parseJpegExifTimestamp(bufferLike) {
+  try {
+    const view = toExifDataView(bufferLike);
+    if (!view || view.byteLength < 4) return null;
+    if (view.getUint16(0, false) !== 0xffd8) return null; // Not JPEG
+
+    let offset = 2;
+    while (offset + 4 <= view.byteLength) {
+      if (view.getUint8(offset) !== 0xff) break;
+      while (offset < view.byteLength && view.getUint8(offset) === 0xff) {
+        offset++;
+      }
+      if (offset >= view.byteLength) break;
+      const marker = view.getUint8(offset);
+      offset++;
+
+      if (marker === 0x00 || marker === 0xd9 || marker === 0xda) break; // Stuffed / EOI / SOS
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+
+      if (offset + 2 > view.byteLength) break;
+      const segLen = view.getUint16(offset, false);
+      if (segLen < 2) break;
+      const segDataStart = offset + 2;
+      const segEnd = offset + segLen;
+      if (segEnd > view.byteLength) break;
+
+      if (marker === 0xe1 && segLen >= 16 &&
+          view.getUint8(segDataStart) === 0x45 &&
+          view.getUint8(segDataStart + 1) === 0x78 &&
+          view.getUint8(segDataStart + 2) === 0x69 &&
+          view.getUint8(segDataStart + 3) === 0x66 &&
+          view.getUint8(segDataStart + 4) === 0x00 &&
+          view.getUint8(segDataStart + 5) === 0x00) {
+        const tiffStart = segDataStart + 6;
+        if (tiffStart + 8 <= segEnd) {
+          const byteOrder = view.getUint16(tiffStart, false);
+          if (byteOrder === 0x4949 || byteOrder === 0x4d4d) {
+            const littleEndian = byteOrder === 0x4949;
+            const magic = view.getUint16(tiffStart + 2, littleEndian);
+            if (magic === 0x002a) {
+              const ifd0Off = view.getUint32(tiffStart + 4, littleEndian);
+              const ifd0 = readExifIfdEntries(view, tiffStart, segEnd, littleEndian, ifd0Off) || {};
+              const exifPtr = typeof ifd0[0x8769] === 'number' ? ifd0[0x8769] : 0;
+              const subIfd = exifPtr > 0
+                ? (readExifIfdEntries(view, tiffStart, segEnd, littleEndian, exifPtr) || {})
+                : {};
+
+              const dto = subIfd[0x9003] || ifd0[0x9003];
+              if (dto) {
+                const ts = parseExifDateTimeString(dto, subIfd[0x9011] || subIfd[0x9010]);
+                if (ts !== null) return ts;
+              }
+              const dtd = subIfd[0x9004] || ifd0[0x9004];
+              if (dtd) {
+                const ts = parseExifDateTimeString(dtd, subIfd[0x9012] || subIfd[0x9010]);
+                if (ts !== null) return ts;
+              }
+              const dt0 = ifd0[0x0132] || subIfd[0x0132];
+              if (dt0) {
+                const ts = parseExifDateTimeString(dt0, subIfd[0x9010] || subIfd[0x9011]);
+                if (ts !== null) return ts;
+              }
+            }
+          }
+        }
+      }
+      offset = segEnd;
+    }
+  } catch (_) { /* corrupted EXIF binary -> safe null */ }
+  return null;
+}
+
+async function readFileHeaderArrayBuffer(file, maxBytes = 1048576) {
+  if (!file || typeof file !== 'object') return null;
+  try {
+    const target = typeof file.slice === 'function' ? file.slice(0, maxBytes) : file;
+    if (target && typeof target.arrayBuffer === 'function') {
+      return await target.arrayBuffer();
+    }
+    if (typeof FileReader !== 'undefined') {
+      return await new Promise((resolve) => {
+        const fr = new FileReader();
+        fr.onload = (e) => resolve((e && e.target && e.target.result) || null);
+        fr.onerror = () => resolve(null);
+        fr.readAsArrayBuffer(target);
+      });
+    }
+  } catch (_) { /* ignore */ }
+  return null;
+}
+
+async function extractPhotoTimestampFromFile(file) {
+  try {
+    const headerBuf = await readFileHeaderArrayBuffer(file);
+    if (headerBuf) {
+      const exifTs = parseJpegExifTimestamp(headerBuf);
+      if (exifTs !== null && isFinite(exifTs) && exifTs > 0) {
+        return exifTs;
+      }
+    }
+  } catch (_) { /* fallback to lastModified */ }
+  const fallback = file && Number(file.lastModified);
+  return (isFinite(fallback) && fallback > 0) ? fallback : null;
+}
+
+async function resizeImageToJpgBase64(file, maxDim, quality) {
+  // Canvas リサイズ・圧縮を行うと EXIF が消失するため、必ず変換前の元 File/Blob から撮影時刻を抽出する（3-76b）
+  const extractedTs = await extractPhotoTimestampFromFile(file);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = e => {
@@ -411,7 +622,7 @@ function resizeImageToJpgBase64(file, maxDim, quality) {
         const canvas = document.createElement('canvas');
         canvas.width = w; canvas.height = h;
         canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        resolve({ name: file.name, ts: file.lastModified || Date.now(), base64: canvas.toDataURL('image/jpeg', quality).split(',')[1] });
+        resolve({ name: file.name, ts: extractedTs, base64: canvas.toDataURL('image/jpeg', quality).split(',')[1] });
       };
       img.onerror = reject; img.src = e.target.result;
     };

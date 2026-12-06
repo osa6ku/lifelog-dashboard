@@ -1,7 +1,17 @@
 {
-  "version": "v1.54.0",
-  "updatedAt": "2026-12-06T20:05:00+09:00",
+  "version": "v1.55.0",
+  "updatedAt": "2026-12-06T20:35:00+09:00",
   "history": [
+    {
+      "version": "v1.55.0",
+      "date": "2026-12-06",
+      "title": "写真撮影時刻（EXIF優先）の抽出・保存とルート・タイムライン写真連携の本格稼働",
+      "items": [
+        "PWA写真添付時、Canvasリサイズ・圧縮前の元File/Blobから外部ライブラリ不要の自前JPEG EXIFパーサ（DateTimeOriginal → DateTimeDigitized → DateTime優先、リトル/ビッグエンディアン・OffsetTimeOriginal対応）で撮影時刻を抽出し、PNG/WebP/HEIC・EXIFなし・破損時は例外なくfile.lastModifiedへフォールバック（3-76b）",
+        "オフライン送信キュー（IndexedDB photosストア）にも抽出した撮影時刻（ts）を保持し、オンライン復帰時の先行アップロード（uploadDiaryPhoto）から日記保存まで欠落なく連携（3-76b）",
+        "GAS（@51）で日記DBに「画像撮影日時JSON」列を動的確保（プレーンテキスト書式@）し、imageIdsと1対1一致のJSON配列で保存・?api=diaryで返却（写真一部削除時の同一インデックス削除・過去日記追記時のnullパディング整合維持）し、3-76ルート・タイムラインでの滞在時間帯サムネイル表示＆画像ビューア起動を実データで稼働（3-76b）"
+      ]
+    },
     {
       "version": "v1.54.0",
       "date": "2026-12-06",
