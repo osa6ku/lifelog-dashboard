@@ -18,8 +18,18 @@ function isSameLocationSpot(a, b) {
   return calcDistanceMeters(latA, lngA, latB, lngB) <= 100;
 }
 
-function filterLocationCandidatesAgainstExisting(cands, existingList) {
+function filterLocationCandidatesAgainstExisting(cands, existingList, opts = {}) {
   const existing = Array.isArray(existingList) ? existingList : [];
+  if (opts && opts.allowRevisit) {
+    const last = existing.length > 0 ? existing[existing.length - 1] : null;
+    const lastName = last ? String(last.name || '').trim() : '';
+    return (cands || [])
+      .filter(c => c && c.name && !(last && isSameLocationSpot(last, c)))
+      .map(c => ({
+        ...c,
+        isCoordUpdate: Boolean(lastName && lastName === String(c.name).trim()),
+      }));
+  }
   const existingByName = new Map();
   existing.forEach(l => {
     const n = String((l && l.name) || '').trim();
@@ -193,36 +203,45 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng, opts 
   const input = document.getElementById(`inline-loc-input-diary-${r}`);
   const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
   const hasExplicit = hasValidCoords({ lat: explicitLat, lng: explicitLng });
-  const existingIdx = inlineDiaryLocations.findIndex(l => l.name === name);
-  if (existingIdx >= 0) {
-    const existing = inlineDiaryLocations[existingIdx];
+  const lastIdx = inlineDiaryLocations.length - 1;
+  const last = lastIdx >= 0 ? inlineDiaryLocations[lastIdx] : null;
+  const explicitTime = (opts && opts.time !== undefined) ? normalizeLocationTimeStr(opts.time) : '';
+  if (last && last.name === name) {
     if (hasExplicit) {
       const nextLoc = { name, lat: Number(explicitLat), lng: Number(explicitLng) };
-      if (existing.time) nextLoc.time = existing.time;
-      if (isSameLocationSpot(existing, nextLoc)) {
-        if (statusEl) statusEl.textContent = `「${name}」は同じ座標で既に追加されています`;
+      if (last.time) nextLoc.time = last.time;
+      if (isSameLocationSpot(last, nextLoc)) {
+        if (explicitTime && explicitTime !== (last.time || '')) {
+          // 連続滞在の別時刻登録として追記を許可
+        } else {
+          if (statusEl) statusEl.textContent = `「${name}」は同じ座標で既に追加されています`;
+          if (input) input.value = '';
+          closeInlineLocSuggestions(r);
+          if (!skipFocus) returnFocusToDiaryBody('inline', r);
+          return;
+        }
+      } else {
+        inlineDiaryLocations[lastIdx] = nextLoc;
+        inlineDiaryOrigCoords.set(name, { lat: nextLoc.lat, lng: nextLoc.lng });
+        saveLocationToHistory([nextLoc]);
+        renderInlineDiaryLocChips(r);
         if (input) input.value = '';
         closeInlineLocSuggestions(r);
+        if (statusEl) {
+          statusEl.textContent = `座標を更新しました: ${name} (${nextLoc.lat.toFixed(4)}, ${nextLoc.lng.toFixed(4)})`;
+        }
         if (!skipFocus) returnFocusToDiaryBody('inline', r);
         return;
       }
-      inlineDiaryLocations[existingIdx] = nextLoc;
-      inlineDiaryOrigCoords.set(name, { lat: nextLoc.lat, lng: nextLoc.lng });
-      saveLocationToHistory([nextLoc]);
-      renderInlineDiaryLocChips(r);
+    } else if (explicitTime && explicitTime !== (last.time || '')) {
+      // 連続滞在の別時刻登録として追記を許可
+    } else {
+      if (statusEl) statusEl.textContent = `「${name}」は既に追加されています`;
       if (input) input.value = '';
       closeInlineLocSuggestions(r);
-      if (statusEl) {
-        statusEl.textContent = `座標を更新しました: ${name} (${nextLoc.lat.toFixed(4)}, ${nextLoc.lng.toFixed(4)})`;
-      }
       if (!skipFocus) returnFocusToDiaryBody('inline', r);
       return;
     }
-    if (statusEl) statusEl.textContent = `「${name}」は既に追加されています`;
-    if (input) input.value = '';
-    closeInlineLocSuggestions(r);
-    if (!skipFocus) returnFocusToDiaryBody('inline', r);
-    return;
   }
   const coords = resolveInlineLocationCoords(name, explicitLat, explicitLng);
   const entryObj = typeof diaryData !== 'undefined' ? diaryData.find(d => Number(d.row) === r) : null;
@@ -273,7 +292,7 @@ function renderInlineLocationCandidates(rowNum, cands, opts = {}) {
   cancelInlineLocHideTimer(r);
   const box = document.getElementById(`inline-loc-suggest-diary-${r}`);
   if (!box) return 0;
-  const filtered = filterLocationCandidatesAgainstExisting(cands, inlineDiaryLocations).slice(0, 15);
+  const filtered = filterLocationCandidatesAgainstExisting(cands, inlineDiaryLocations, { allowRevisit: true }).slice(0, 15);
   const fallbackQuery = String(opts.osmFallbackQuery || '').trim();
   if (filtered.length === 0 && !fallbackQuery) {
     closeInlineLocSuggestions(r);
@@ -782,18 +801,24 @@ function addDiaryLocation(item) {
       obj.lng = preset.lng;
     }
   }
-  const existingIdx = diaryLocations.findIndex(x => x.name === obj.name);
+  const lastIdx = diaryLocations.length - 1;
+  const last = lastIdx >= 0 ? diaryLocations[lastIdx] : null;
   let action = 'added';
-  if (existingIdx >= 0) {
-    const existing = diaryLocations[existingIdx];
+  if (last && last.name === obj.name) {
     if (obj.lat !== null && obj.lng !== null) {
-      if (isSameLocationSpot(existing, obj)) {
-        action = 'duplicate';
+      if (isSameLocationSpot(last, obj)) {
+        if (obj.time && obj.time !== (last.time || '')) {
+          diaryLocations.push(obj);
+        } else {
+          action = 'duplicate';
+        }
       } else {
-        diaryLocations[existingIdx].lat = obj.lat;
-        diaryLocations[existingIdx].lng = obj.lng;
+        diaryLocations[lastIdx].lat = obj.lat;
+        diaryLocations[lastIdx].lng = obj.lng;
         action = 'updated';
       }
+    } else if (obj.time && obj.time !== (last.time || '')) {
+      diaryLocations.push(obj);
     } else {
       action = 'duplicate';
     }
@@ -816,8 +841,8 @@ function addLocationFromInput() {
   document.getElementById('loc-status').textContent = `場所を追加しました（計${diaryLocations.length}件）`;
   let osmOpened = false;
   if (names.length === 1) {
-    const added = diaryLocations.find(l => l.name === names[0]);
-    if (added && !hasValidCoords(added)) {
+    const added = diaryLocations[diaryLocations.length - 1];
+    if (added && added.name === names[0] && !hasValidCoords(added)) {
       osmOpened = Boolean(promptOsmRegistrationIfUnmatched({ name: names[0], mode: 'modal', rowNum: null }));
     }
   }
@@ -881,7 +906,7 @@ function formatAddrSummary(addr) {
 
 let lastLocationCandidates = [];
 function renderLocationSuggestions(items, opts = {}) {
-  const filtered = filterLocationCandidatesAgainstExisting(items, diaryLocations);
+  const filtered = filterLocationCandidatesAgainstExisting(items, diaryLocations, { allowRevisit: true });
   lastLocationCandidates = filtered;
   const box = document.getElementById('loc-suggestions');
   if (!box) return 0;
@@ -2504,15 +2529,17 @@ function parsePhotoTimestampMs(rawTs) {
 }
 
 /**
- * 3-76: 写真（ts: epoch ms または日時文字列）を滞在の半開区間 [開始, 次の別地点の開始) へ紐づける純粋関数。
- * 最終地点は開始〜23:59、最初の地点より前の写真・時刻なし写真は紐づけない。
- * 返り値: Map<step, photo[]>
+ * 3-76 / 3-78: 写真（ts: epoch ms または日時文字列）を滞在区間へ振り分け、未紐づけ（同日・時刻あり）を分離する純粋関数。
+ * 最終地点の上限キャップは「開始時刻 + 2時間（120分）」（当日24:00上限）、範囲内に写真があれば「最終写真 + 30分（上限内）」で区切る。
+ * 返り値: { photoMap: Map<step, photo[]>, unmatched: photo[] }
  */
-function matchPhotosToTimelineStays(model, photos, opts = {}) {
-  const result = new Map();
+function partitionTimelinePhotos(model, photos, opts = {}) {
+  const photoMap = new Map();
+  const unmatched = [];
   const stays = model && Array.isArray(model.stays) ? model.stays : [];
-  if (stays.length === 0 || !Array.isArray(photos)) return result;
+  if (!Array.isArray(photos)) return { photoMap, unmatched };
   const dateStr = String(opts.dateStr || '').trim();
+  const validPhotos = [];
   photos.forEach(photo => {
     const tsNum = parsePhotoTimestampMs(photo && photo.ts);
     if (!photo || tsNum === null) return;
@@ -2522,18 +2549,46 @@ function matchPhotosToTimelineStays(model, photos, opts = {}) {
       const ymd = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
       if (ymd !== dateStr) return;
     }
-    const minutes = dt.getHours() * 60 + dt.getMinutes();
+    validPhotos.push({ photo, minutes: dt.getHours() * 60 + dt.getMinutes() });
+  });
+
+  if (stays.length === 0) {
+    return { photoMap, unmatched: validPhotos.map(v => v.photo) };
+  }
+
+  const lastIdx = stays.length - 1;
+  const lastStay = stays[lastIdx];
+  const lastBaseEnd = Math.max(lastStay.startMin, lastStay.endMin || lastStay.startMin);
+  const capMin = Math.min(24 * 60, Math.max(lastStay.startMin + 120, lastBaseEnd));
+  let maxLastPhotoMin = null;
+  validPhotos.forEach(({ minutes }) => {
+    if (minutes >= lastStay.startMin && minutes < capMin) {
+      if (maxLastPhotoMin === null || minutes > maxLastPhotoMin) maxLastPhotoMin = minutes;
+    }
+  });
+  const lastEndMin = maxLastPhotoMin !== null
+    ? Math.min(capMin, Math.max(lastBaseEnd, maxLastPhotoMin + 30))
+    : lastBaseEnd;
+
+  validPhotos.forEach(({ photo, minutes }) => {
+    let matched = false;
     for (let i = 0; i < stays.length; i++) {
       const start = stays[i].startMin;
-      const end = i + 1 < stays.length ? stays[i + 1].startMin : 24 * 60;
+      const end = i < lastIdx ? stays[i + 1].startMin : lastEndMin;
       if (minutes >= start && minutes < end) {
-        if (!result.has(stays[i].step)) result.set(stays[i].step, []);
-        result.get(stays[i].step).push(photo);
+        if (!photoMap.has(stays[i].step)) photoMap.set(stays[i].step, []);
+        photoMap.get(stays[i].step).push(photo);
+        matched = true;
         break;
       }
     }
+    if (!matched) unmatched.push(photo);
   });
-  return result;
+  return { photoMap, unmatched };
+}
+
+function matchPhotosToTimelineStays(model, photos, opts = {}) {
+  return partitionTimelinePhotos(model, photos, opts).photoMap;
 }
 
 /**
@@ -2585,25 +2640,42 @@ function destroyRouteTimelineMap() {
   routeTimelineMarkersByStep = new Map();
 }
 
-function buildRouteTimelineListHtml(model, photoMap) {
-  const photosHtml = (step) => {
-    const list = photoMap.get(step) || [];
-    if (list.length === 0) return '';
-    return `<div class="route-tl-photos">${list.map(ph => {
-      const cached = typeof thumbMemCache !== 'undefined' ? thumbMemCache[ph.fileId] : '';
-      const src = cached || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-      return `<img class="thumb-img route-tl-thumb" data-file-id="${esc(ph.fileId)}" src="${src}" alt="写真" onclick="event.stopPropagation(); openRouteTimelinePhoto('${esc(ph.fileId)}', '${esc(ph.driveUrl)}')">`;
-    }).join('')}</div>`;
-  };
-  const rows = model.steps.map(st => {
+function buildRouteTimelinePhotosHtml(list) {
+  if (!Array.isArray(list) || list.length === 0) return '';
+  return `<div class="route-tl-photos">${list.map(ph => {
+    const cached = typeof thumbMemCache !== 'undefined' ? thumbMemCache[ph.fileId] : '';
+    const src = cached || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    return `<img class="thumb-img route-tl-thumb" data-file-id="${esc(ph.fileId)}" src="${src}" alt="写真" onclick="event.stopPropagation(); openRouteTimelinePhoto('${esc(ph.fileId)}', '${esc(ph.driveUrl)}')">`;
+  }).join('')}</div>`;
+}
+
+function editDiaryFromRouteTimeline() {
+  const row = routeTimelineCurrentDiary.row;
+  const id = routeTimelineCurrentDiary.id;
+  closeRouteTimelineModal();
+  if (typeof openEditDiaryModal === 'function') {
+    openEditDiaryModal(row, id);
+  }
+}
+
+function buildRouteTimelineListHtml(model, photoMap, unmatchedPhotos = []) {
+  const rows = [];
+  if (model.untimedCount > 0) {
+    rows.push(`<div class="route-tl-untimed-banner">
+      <span>時刻が未設定の地点があります（${model.untimedCount}件）</span>
+      <button type="button" class="btn-sm route-tl-edit-btn" onclick="event.stopPropagation(); editDiaryFromRouteTimeline()">🕒 時刻を補完（編集）</button>
+    </div>`);
+  }
+  model.steps.forEach(st => {
     if (st.kind === 'move') {
-      return `<div class="route-tl-row move"><span class="route-tl-move-mark">⇣</span><span class="route-tl-move-text">${esc(st.text)}</span></div>`;
+      rows.push(`<div class="route-tl-row move"><span class="route-tl-move-mark">⇣</span><span class="route-tl-move-text">${esc(st.text)}</span></div>`);
+      return;
     }
     const noCoord = st.hasCoord ? '' : '<span class="route-tl-nocoord">座標なし</span>';
-    return `<div class="route-tl-row stay" id="route-tl-row-${st.step}" data-step="${st.step}" onclick="focusRouteTimelineStep(${st.step})">
+    rows.push(`<div class="route-tl-row stay" id="route-tl-row-${st.step}" data-step="${st.step}" onclick="focusRouteTimelineStep(${st.step})">
       <span class="route-tl-num${st.hasCoord ? '' : ' no-pin'}">${st.step}</span>
-      <div class="route-tl-main"><div class="route-tl-text">${esc(st.text)}${noCoord}</div>${photosHtml(st.step)}</div>
-    </div>`;
+      <div class="route-tl-main"><div class="route-tl-text">${esc(st.text)}${noCoord}</div>${buildRouteTimelinePhotosHtml(photoMap.get(st.step) || [])}</div>
+    </div>`);
   });
   model.untimed.forEach(u => {
     rows.push(`<div class="route-tl-row stay untimed" id="route-tl-row-${u.step}" data-step="${u.step}" onclick="focusRouteTimelineStep(${u.step})">
@@ -2611,6 +2683,15 @@ function buildRouteTimelineListHtml(model, photoMap) {
       <div class="route-tl-main"><div class="route-tl-text">${esc(u.text)}${u.hasCoord ? '' : '<span class="route-tl-nocoord">座標なし</span>'}</div></div>
     </div>`);
   });
+  if (Array.isArray(unmatchedPhotos) && unmatchedPhotos.length > 0) {
+    rows.push(`<div class="route-tl-unmatched-section">
+      <div class="route-tl-unmatched-title">📷 時刻未設定の地点・その他の写真（${unmatchedPhotos.length}枚）</div>
+      ${buildRouteTimelinePhotosHtml(unmatchedPhotos)}
+    </div>`);
+  }
+  rows.push(`<div class="route-tl-footer-actions">
+    <button type="button" class="btn-sm route-tl-add-loc-btn" onclick="event.stopPropagation(); editDiaryFromRouteTimeline()">＋ 地点を追加</button>
+  </div>`);
   return rows.join('');
 }
 
@@ -2634,7 +2715,7 @@ function openRouteTimelineModal(row, id) {
   if (!model.hasLocations) return false;
 
   destroyRouteTimelineMap();
-  const photoMap = matchPhotosToTimelineStays(model, getDiaryPhotoTimeInfos(entry), { dateStr: entry.date });
+  const { photoMap, unmatched } = partitionTimelinePhotos(model, getDiaryPhotoTimeInfos(entry), { dateStr: entry.date });
   const modal = document.getElementById('modal-diary-route-timeline');
   const titleEl = document.getElementById('route-timeline-title');
   const listEl = document.getElementById('route-timeline-list');
@@ -2643,7 +2724,7 @@ function openRouteTimelineModal(row, id) {
   const mapWrap = document.getElementById('route-timeline-map-wrap');
 
   if (titleEl) titleEl.textContent = `🗺 ルート・タイムライン（${entry.title || entry.date || ''}）`;
-  if (listEl) listEl.innerHTML = buildRouteTimelineListHtml(model, photoMap);
+  if (listEl) listEl.innerHTML = buildRouteTimelineListHtml(model, photoMap, unmatched);
   const points = buildRouteTimelineMapPoints(model);
   if (mapWrap && mapWrap.style) mapWrap.style.display = points.length > 0 ? 'block' : 'none';
   if (modal && modal.classList) modal.classList.add('open');
