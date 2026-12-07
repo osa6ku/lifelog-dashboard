@@ -72,6 +72,7 @@ function queryDiaryEntries_(params) {
 
 const DIARY_UPDATED_AT_HEADER_ = '更新日時';
 const DIARY_IMAGE_TIMESTAMPS_HEADER_ = '画像撮影日時JSON';
+const DIARY_SLEEP_WORKOUT_HEADER_ = '睡眠運動JSON';
 const DIARY_NUTRITION_HEADERS = [
   '食事区分',
   '推定カロリー(kcal)',
@@ -79,7 +80,100 @@ const DIARY_NUTRITION_HEADERS = [
   '位置情報JSON',
   DIARY_UPDATED_AT_HEADER_,
   DIARY_IMAGE_TIMESTAMPS_HEADER_,
+  DIARY_SLEEP_WORKOUT_HEADER_,
 ];
+
+function ensureDiarySleepWorkoutCol_(sheet) {
+  const lastCol = Math.max(13, Number(sheet.getLastColumn() || 13));
+  const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
+  const idx = headers.indexOf(DIARY_SLEEP_WORKOUT_HEADER_);
+  if (idx >= 0) return idx + 1;
+  const newCol = lastCol + 1;
+  sheet.getRange(1, newCol).setValue(DIARY_SLEEP_WORKOUT_HEADER_);
+  return newCol;
+}
+
+function normalizeSleepWorkoutPayload_(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  let obj = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+
+  const out = {};
+  if (obj.sleep && typeof obj.sleep === 'object') {
+    const minRaw = Number(obj.sleep.minutes);
+    const deepRaw = Number(obj.sleep.deepMinutes || 0);
+    if (isFinite(minRaw) && minRaw >= 0 && (minRaw > 0 || (isFinite(deepRaw) && deepRaw > 0))) {
+      const sleepObj = {
+        minutes: Math.round(minRaw),
+        deepMinutes: isFinite(deepRaw) && deepRaw > 0 ? Math.round(deepRaw) : 0,
+      };
+      if (obj.sleep.score !== null && obj.sleep.score !== undefined && obj.sleep.score !== '' && isFinite(Number(obj.sleep.score))) {
+        sleepObj.score = Number(obj.sleep.score);
+      }
+      out.sleep = sleepObj;
+    }
+  }
+
+  if (Array.isArray(obj.workouts)) {
+    const workouts = [];
+    obj.workouts.forEach(w => {
+      if (!w || typeof w !== 'object') return;
+      const type = String(w.type || '').trim();
+      const mins = Number(w.minutes);
+      const dist = Number(w.distanceKm);
+      if (!type) return;
+      const validMin = isFinite(mins) && mins > 0 ? Math.round(mins) : 0;
+      const validDist = isFinite(dist) && dist > 0 ? Math.round(dist * 100) / 100 : 0;
+      if (validMin <= 0 && validDist <= 0) return;
+      const item = { type, minutes: validMin };
+      if (validDist > 0) item.distanceKm = validDist;
+      workouts.push(item);
+    });
+    if (workouts.length > 0) out.workouts = workouts;
+  }
+
+  return (out.sleep || out.workouts) ? out : null;
+}
+
+function serializeSleepWorkoutForSheet_(raw) {
+  const norm = normalizeSleepWorkoutPayload_(raw);
+  return norm ? JSON.stringify(norm) : '';
+}
+
+function formatDiaryDurationJa_(minutes) {
+  const m = Math.max(0, Math.round(Number(minutes) || 0));
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  if (h > 0 && rem > 0) return `${h}時間${rem}分`;
+  if (h > 0) return `${h}時間`;
+  return `${rem}分`;
+}
+
+function formatSleepWorkoutLines_(sw) {
+  const norm = normalizeSleepWorkoutPayload_(sw);
+  if (!norm) return [];
+  const lines = [];
+  if (norm.sleep) {
+    const deep = norm.sleep.deepMinutes > 0 ? `（深い睡眠${formatDiaryDurationJa_(norm.sleep.deepMinutes)}）` : '';
+    lines.push(`睡眠：${formatDiaryDurationJa_(norm.sleep.minutes)}${deep}`);
+  }
+  if (Array.isArray(norm.workouts)) {
+    norm.workouts.forEach(w => {
+      const dist = (w.distanceKm && Number(w.distanceKm) > 0) ? `（${Number(w.distanceKm)}km）` : '';
+      lines.push(`運動：${w.type} ${formatDiaryDurationJa_(w.minutes)}${dist}`);
+    });
+  }
+  return lines;
+}
 
 function ensureDiaryUpdatedAtCol_(sheet) {
   const lastCol = Math.max(13, Number(sheet.getLastColumn() || 13));
@@ -240,6 +334,7 @@ function getDiaryNutritionCols_(sheet, createIfMissing) {
     locJsonCol: map['位置情報JSON'],
     updatedAtCol: map[DIARY_UPDATED_AT_HEADER_],
     imageTimestampsCol: map[DIARY_IMAGE_TIMESTAMPS_HEADER_],
+    sleepWorkoutCol: map[DIARY_SLEEP_WORKOUT_HEADER_],
     totalCols: Math.max(lastCol, nextCol - 1),
   };
 }
@@ -331,6 +426,9 @@ function formatDiaryRow_(row, r, cols, ssTimeZone) {
   const updatedAt = cols.updatedAtCol ? formatDiaryUpdatedAtVal_(r[cols.updatedAtCol - 1]) : '';
   const rawImgTs = cols.imageTimestampsCol ? r[cols.imageTimestampsCol - 1] : '';
   const imageTimestamps = parseDiaryImageTimestampsForApi_(rawImgTs, imageIds.length);
+  const sleepWorkout = cols.sleepWorkoutCol
+    ? normalizeSleepWorkoutPayload_(r[cols.sleepWorkoutCol - 1])
+    : null;
 
   return {
     row,
@@ -353,6 +451,7 @@ function formatDiaryRow_(row, r, cols, ssTimeZone) {
     carbs: parsedNut.carbs,
     nutritionAdvice: parsedNut.advice,
     nutritionRaw,
+    sleepWorkout,
     updatedAt,
   };
 }
@@ -593,8 +692,9 @@ function addDiaryEntry(payload) {
   const cols = getDiaryNutritionCols_(sheet, true);
   const updatedAtCol = cols.updatedAtCol || ensureDiaryUpdatedAtCol_(sheet);
   const imageTimestampsCol = cols.imageTimestampsCol || ensureDiaryImageTimestampsCol_(sheet);
+  const sleepWorkoutCol = cols.sleepWorkoutCol || ensureDiarySleepWorkoutCol_(sheet);
   const tsStr = nowDiaryJstTimestamp_();
-  const rowArr = new Array(Math.max(cols.totalCols, updatedAtCol, imageTimestampsCol)).fill('');
+  const rowArr = new Array(Math.max(cols.totalCols, updatedAtCol, imageTimestampsCol, sleepWorkoutCol)).fill('');
   rowArr[0] = nextId;
   rowArr[1] = dateStr;
   rowArr[2] = weekday;
@@ -608,22 +708,23 @@ function addDiaryEntry(payload) {
   rowArr[10] = imageFormula;
   rowArr[11] = docUrl;
   rowArr[12] = 'webapp_entry';
-  applyDiaryExtraToArray_(rowArr, cols, payload, normLocs);
+  applyDiaryExtraToArray_(rowArr, Object.assign({}, cols, { sleepWorkoutCol }), payload, normLocs);
   if (updatedAtCol > 0) rowArr[updatedAtCol - 1] = tsStr;
   if (imageTimestampsCol > 0) {
     rowArr[imageTimestampsCol - 1] = serializeImageTimestampsForSheet_(photoTimestamps, driveUrls.length);
   }
 
   const insertedRow = lastRow + 1;
-  // D列（時刻）・更新日時列・画像撮影日時JSON列はプレーンテキスト書式（@）で保存
+  // D列（時刻）・更新日時列・画像撮影日時JSON列・睡眠運動JSON列はプレーンテキスト書式（@）で保存
   setPlainTextFormatSafe_(sheet, insertedRow, 4);
   if (updatedAtCol > 0) setPlainTextFormatSafe_(sheet, insertedRow, updatedAtCol);
   if (imageTimestampsCol > 0) setPlainTextFormatSafe_(sheet, insertedRow, imageTimestampsCol);
+  if (sleepWorkoutCol > 0) setPlainTextFormatSafe_(sheet, insertedRow, sleepWorkoutCol);
   sheet.getRange(insertedRow, 1, 1, rowArr.length).setValues([rowArr]);
 
   // 年別Doc同期はリアルタイム実行を廃止し、深夜バッチ同期対象として年をマーク
   if (docId) markDocYearDirty_(year);
-  const colsForFormat = Object.assign({}, cols, { updatedAtCol, imageTimestampsCol });
+  const colsForFormat = Object.assign({}, cols, { updatedAtCol, imageTimestampsCol, sleepWorkoutCol });
   const result = {
     ok: true,
     id: nextId,
@@ -658,6 +759,11 @@ function applyDiaryExtraToArray_(rowArr, cols, payload, normLocs) {
     const hasExtra = locs.some(l => (l.lat !== null && l.lng !== null) || Boolean(l.time));
     rowArr[cols.locJsonCol - 1] = hasExtra ? JSON.stringify(locs) : '';
   }
+  const hasSleepWorkoutField = (payload.sleepWorkout !== undefined) || (payload.sleepWorkoutJson !== undefined);
+  if (hasSleepWorkoutField && cols.sleepWorkoutCol) {
+    const rawSw = payload.sleepWorkout !== undefined ? payload.sleepWorkout : payload.sleepWorkoutJson;
+    rowArr[cols.sleepWorkoutCol - 1] = serializeSleepWorkoutForSheet_(rawSw);
+  }
 }
 
 function updateDiaryEntry(payload) {
@@ -677,14 +783,15 @@ function updateDiaryEntry(payload) {
     const cols = getDiaryNutritionCols_(sheet, true);
     const updatedAtCol = cols.updatedAtCol || ensureDiaryUpdatedAtCol_(sheet);
     const imageTimestampsCol = cols.imageTimestampsCol || ensureDiaryImageTimestampsCol_(sheet);
-    const readWidth = Math.max(cols.totalCols, updatedAtCol, imageTimestampsCol);
+    const sleepWorkoutCol = cols.sleepWorkoutCol || ensureDiarySleepWorkoutCol_(sheet);
+    const readWidth = Math.max(cols.totalCols, updatedAtCol, imageTimestampsCol, sleepWorkoutCol);
     const rowArr = sheet.getRange(row, 1, 1, readWidth).getValues()[0];
     while (rowArr.length < readWidth) rowArr.push('');
     const timeCell = sheet.getRange(row, 4);
     if (timeCell && typeof timeCell.getDisplayValue === 'function') {
       rowArr[3] = timeCell.getDisplayValue();
     }
-    const colsForFormat = Object.assign({}, cols, { updatedAtCol, imageTimestampsCol });
+    const colsForFormat = Object.assign({}, cols, { updatedAtCol, imageTimestampsCol, sleepWorkoutCol });
     const currentUpdatedAt = updatedAtCol ? formatDiaryUpdatedAtVal_(rowArr[updatedAtCol - 1]) : '';
     if (hasUpdatedAtConflict_(payload.baseUpdatedAt, currentUpdatedAt, Boolean(payload.force))) {
       return { conflict: true, serverEntry: formatDiaryRow_(row, rowArr, colsForFormat, ssTimeZone) };
@@ -755,7 +862,10 @@ function updateDiaryEntry(payload) {
       }
     }
 
-    applyDiaryExtraToArray_(rowArr, cols, payload, normLocs);
+    const prevSleepWorkoutStr = sleepWorkoutCol > 0 ? String(rowArr[sleepWorkoutCol - 1] || '') : '';
+    applyDiaryExtraToArray_(rowArr, colsForFormat, payload, normLocs);
+    const nextSleepWorkoutStr = sleepWorkoutCol > 0 ? String(rowArr[sleepWorkoutCol - 1] || '') : '';
+    const sleepWorkoutChanged = prevSleepWorkoutStr !== nextSleepWorkoutStr;
     rowArr[12] = `edited ${Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm')}`;
     if (updatedAtCol > 0) {
       rowArr[updatedAtCol - 1] = nowDiaryJstTimestamp_();
@@ -764,10 +874,11 @@ function updateDiaryEntry(payload) {
     // 根本対策: K列(11列目)の =IMAGE() セルは getValues() で CellImage オブジェクトとして返り、
     // そのまま setValues() へ書き戻すと「Exception: サービス エラー: スプレッドシート」が発生する。
     // 写真変更がない場合は K列を書き戻さず A〜J列 と L列以降を分割更新し、さらに全要素から非Dateオブジェクトを除去する。
-    // また D列（時刻）・更新日時列・画像撮影日時JSON列はプレーンテキスト書式（@）を設定してから書き込む（3-56, 3-73, 3-76b）。
+    // また D列（時刻）・更新日時列・画像撮影日時JSON列・睡眠運動JSON列はプレーンテキスト書式（@）を設定してから書き込む（3-56, 3-73, 3-76b, 3-77）。
     setPlainTextFormatSafe_(sheet, row, 4);
     if (updatedAtCol > 0) setPlainTextFormatSafe_(sheet, row, updatedAtCol);
     if (photosChanged && imageTimestampsCol > 0) setPlainTextFormatSafe_(sheet, row, imageTimestampsCol);
+    if (sleepWorkoutChanged && sleepWorkoutCol > 0) setPlainTextFormatSafe_(sheet, row, sleepWorkoutCol);
     if (photosChanged) {
       sheet.getRange(row, 1, 1, rowArr.length).setValues([sanitizeRowForSetValues_(rowArr)]);
     } else {
@@ -777,17 +888,17 @@ function updateDiaryEntry(payload) {
       }
     }
 
-    return { notFound: false, conflict: false, row, rowArr, cols: colsForFormat, ssTimeZone, dateStr, oldDate, title, oldTitle, body, oldBody, location, oldLocation };
+    return { notFound: false, conflict: false, row, rowArr, cols: colsForFormat, ssTimeZone, dateStr, oldDate, title, oldTitle, body, oldBody, location, oldLocation, sleepWorkoutChanged };
   }, { label: 'updateDiaryEntry' });
 
   if (outcome.notFound) return { ok: false, error: 'Diary entry not found' };
   if (outcome.conflict) return { ok: false, conflict: true, serverEntry: outcome.serverEntry };
 
-  const { row, rowArr, cols, ssTimeZone, dateStr, oldDate, title, oldTitle, body, oldBody, location, oldLocation } = outcome;
+  const { row, rowArr, cols, ssTimeZone, dateStr, oldDate, title, oldTitle, body, oldBody, location, oldLocation, sleepWorkoutChanged } = outcome;
   // 年別Doc同期は深夜バッチへ委譲（対象年をマークするのみ）
   const newYear = String(dateStr || '').slice(0, 4);
   const oldYear = String(oldDate || '').slice(0, 4);
-  const docContentChanged = (dateStr !== oldDate) || (title !== oldTitle) || (body !== oldBody) || (location !== oldLocation);
+  const docContentChanged = (dateStr !== oldDate) || (title !== oldTitle) || (body !== oldBody) || (location !== oldLocation) || Boolean(sleepWorkoutChanged);
   if (docContentChanged) {
     if (YEAR_DOC_IDS[newYear]) markDocYearDirty_(newYear);
     if (oldYear && oldYear !== newYear && YEAR_DOC_IDS[oldYear]) markDocYearDirty_(oldYear);
@@ -856,6 +967,8 @@ function markDocYearDirty_(year) {
 
 function buildYearDocEntries_(rows, year) {
   const targetYear = String(year || '').trim();
+  const headers = (rows[0] || []).map(h => String(h || '').trim());
+  const swColIdx = headers.indexOf(DIARY_SLEEP_WORKOUT_HEADER_);
   const entries = [];
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i];
@@ -863,6 +976,7 @@ function buildYearDocEntries_(rows, year) {
     if (!dateStr || dateStr.slice(0, 4) !== targetYear) continue;
     const jpgNames = String(r[8] || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
     const driveUrls = String(r[9] || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const sleepWorkout = swColIdx >= 0 ? normalizeSleepWorkoutPayload_(r[swColIdx]) : null;
     entries.push({
       id: Number(r[0]) || i,
       date: dateStr,
@@ -872,6 +986,7 @@ function buildYearDocEntries_(rows, year) {
       location: String(r[6] || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' → '),
       jpgNames,
       driveUrls,
+      sleepWorkout,
     });
   }
   entries.sort((a, b) => a.date.localeCompare(b.date) || (a.id - b.id));
@@ -903,6 +1018,11 @@ function rebuildYearDiaryDoc_(year) {
     String(ent.body || '').split(/\r?\n/).forEach(line => {
       if (line.trim().length > 0) docBody.appendParagraph(line);
     });
+    if (ent.sleepWorkout) {
+      formatSleepWorkoutLines_(ent.sleepWorkout).forEach(line => {
+        docBody.appendParagraph(line);
+      });
+    }
     ent.driveUrls.forEach((u, idx) => {
       const label = ent.jpgNames[idx] || 'photo.jpg';
       docBody.appendParagraph(`📷 写真: ${label}`).setLinkUrl(u);

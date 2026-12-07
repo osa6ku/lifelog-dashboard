@@ -491,6 +491,85 @@ function renderDiaryLocationBadgeHtml(loc, opts = {}) {
   return `<a class="${cls}" target="_blank" rel="noopener" title="${esc(title)}" href="${href}"${onClickAttr}>${label}</a>`;
 }
 
+function formatDiaryHealthDurationJa(minutes) {
+  const m = Math.max(0, Math.round(Number(minutes) || 0));
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  if (h > 0 && rem > 0) return `${h}時間${rem}分`;
+  if (h > 0) return `${h}時間`;
+  return `${rem}分`;
+}
+
+function formatSleepWorkoutDisplayLines(sw) {
+  if (!sw || typeof sw !== 'object') return [];
+  const items = [];
+  if (sw.sleep && typeof sw.sleep === 'object') {
+    const mins = Number(sw.sleep.minutes);
+    const deep = Number(sw.sleep.deepMinutes || 0);
+    if (isFinite(mins) && (mins > 0 || deep > 0)) {
+      const deepPart = (isFinite(deep) && deep > 0) ? `（深い睡眠${formatDiaryHealthDurationJa(deep)}）` : '';
+      const score = (sw.sleep.score !== null && sw.sleep.score !== undefined && sw.sleep.score !== '' && isFinite(Number(sw.sleep.score)))
+        ? Number(sw.sleep.score)
+        : null;
+      items.push({
+        kind: 'sleep',
+        text: `睡眠：${formatDiaryHealthDurationJa(mins)}${deepPart}`,
+        score,
+      });
+    }
+  }
+  if (Array.isArray(sw.workouts)) {
+    sw.workouts.forEach(w => {
+      if (!w || typeof w !== 'object') return;
+      const type = String(w.type || '').trim();
+      const mins = Number(w.minutes);
+      const dist = Number(w.distanceKm);
+      if (!type || (!isFinite(mins) && !isFinite(dist))) return;
+      const validMin = isFinite(mins) && mins > 0 ? Math.round(mins) : 0;
+      const validDist = isFinite(dist) && dist > 0 ? Math.round(dist * 100) / 100 : 0;
+      if (validMin <= 0 && validDist <= 0) return;
+      const distPart = validDist > 0 ? `（${validDist}km）` : '';
+      items.push({
+        kind: 'workout',
+        text: `運動：${type} ${formatDiaryHealthDurationJa(validMin)}${distPart}`,
+      });
+    });
+  }
+  return items;
+}
+
+function buildSleepWorkoutDetailHtml(d) {
+  const items = formatSleepWorkoutDisplayLines(d && d.sleepWorkout);
+  if (items.length === 0) return '';
+  const rowsHtml = items.map(it => {
+    const icon = it.kind === 'sleep' ? '🛌' : '🏃';
+    const scorePill = (it.kind === 'sleep' && it.score !== null)
+      ? `<span class="diary-health-score">スコア ${esc(it.score)}</span>`
+      : '';
+    return `<div class="diary-health-row"><span class="diary-health-icon">${icon}</span><span class="diary-health-text">${esc(it.text)}</span>${scorePill}</div>`;
+  }).join('');
+  return `<div class="diary-health-block" onclick="event.stopPropagation()"><div class="diary-health-title">ヘルスログ（自動連携）</div>${rowsHtml}</div>`;
+}
+
+function buildSleepWorkoutCompactBadgeHtml(d) {
+  const sw = d && d.sleepWorkout;
+  if (!sw || typeof sw !== 'object') return '';
+  const badges = [];
+  if (sw.sleep && isFinite(Number(sw.sleep.minutes)) && Number(sw.sleep.minutes) > 0) {
+    badges.push(`<span class="health-badge compact">🛌 ${esc(formatDiaryHealthDurationJa(sw.sleep.minutes))}</span>`);
+  }
+  if (Array.isArray(sw.workouts)) {
+    sw.workouts.forEach(w => {
+      const type = String((w && w.type) || '').trim();
+      const mins = Number((w && w.minutes) || 0);
+      if (type && mins > 0) {
+        badges.push(`<span class="health-badge compact">🏃 ${esc(type)} ${esc(formatDiaryHealthDurationJa(mins))}</span>`);
+      }
+    });
+  }
+  return badges.join('');
+}
+
 function renderDiaryDetailView(d) {
   const detailEl = document.getElementById('diary-detail-view');
   if (!detailEl || !d) return;
@@ -539,6 +618,7 @@ function renderDiaryDetailView(d) {
     }
   }
   const timeLabel = d.time ? ` ${d.time}` : '';
+  const healthHtml = buildSleepWorkoutDetailHtml(d);
   const navHtml = typeof buildDetailNavControlsHtml === 'function'
     ? buildDetailNavControlsHtml('diary', getVisibleDiaryList(), d)
     : '';
@@ -553,6 +633,7 @@ function renderDiaryDetailView(d) {
       ${d.title ? `<h2 class="detail-title">${esc(sanitizeDisplayText(d.title))}</h2>` : ''}
       ${locHtml}
       <div class="detail-body">${d.body ? renderRichText(d.body) : '<span style="color:#9ca3af;">（本文なし）</span>'}</div>
+      ${healthHtml}
       ${routeBtnHtml}
       ${detailMapHtml}
       ${mediaHtml}
@@ -872,8 +953,9 @@ function buildDiaryCardHtml(d) {
       </div>`
     : `<div class="card-summary compact-summary list-snippet">${d.body ? renderRichText(d.body) : '<span style="color:#9ca3af;">タップして編集...</span>'}</div>`;
   const timeLabel = d.time ? ` ${d.time}` : '';
-  const badgesRowHtml = (!isEditing && (locBadgesHtml || mealBadgeHtml || photoBadgeHtml))
-    ? `<div class="meta-row compact-meta">${photoBadgeHtml}${locBadgesHtml}${mealBadgeHtml}</div>`
+  const healthBadgeHtml = buildSleepWorkoutCompactBadgeHtml(d);
+  const badgesRowHtml = (!isEditing && (locBadgesHtml || mealBadgeHtml || photoBadgeHtml || healthBadgeHtml))
+    ? `<div class="meta-row compact-meta">${photoBadgeHtml}${locBadgesHtml}${healthBadgeHtml}${mealBadgeHtml}</div>`
     : '';
   const pendingBadgeHtml = d._pendingSync ? '<span class="pending-sync-badge">📤 未送信</span>' : '';
   return `
@@ -1227,6 +1309,7 @@ async function submitDiary() {
       fat: payload.fat !== '' ? Number(payload.fat) : '',
       carbs: payload.carbs !== '' ? Number(payload.carbs) : '',
       nutritionAdvice: payload.nutritionAdvice,
+      sleepWorkout: isEdit ? (targetDiary.sleepWorkout || null) : null,
       updatedAt: isEdit ? (targetDiary.updatedAt || '') : '',
       _pendingSync: true,
     };
@@ -1318,6 +1401,7 @@ async function submitDiary() {
     fat: payload.fat !== '' ? Number(payload.fat) : '',
     carbs: payload.carbs !== '' ? Number(payload.carbs) : '',
     nutritionAdvice: payload.nutritionAdvice,
+    sleepWorkout: isEdit ? (targetDiary.sleepWorkout || null) : null,
   };
 
   editingDiary = null;

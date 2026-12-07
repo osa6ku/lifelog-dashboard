@@ -1,7 +1,17 @@
 {
-  "version": "v1.55.0",
-  "updatedAt": "2026-12-06T20:35:00+09:00",
+  "version": "v1.56.0",
+  "updatedAt": "2026-12-07T12:00:00+09:00",
   "history": [
+    {
+      "version": "v1.56.0",
+      "date": "2026-12-07",
+      "title": "睡眠・運動データの専用欄（本文分離・GAS @53・ヘルスログブロック表示）",
+      "items": [
+        "日記DBに「睡眠運動JSON」列（書式@）を動的確保（ensureDiarySleepWorkoutCol_）し、?api=diary でパース済み sleepWorkout を返却・addDiary / updateDiary で読み書きに対応（updateDiary で sleepWorkout 未指定時は既存セルを絶対に上書きせず保護、深夜バッチ年別Doc同期にも同書式で出力）（3-77）",
+        "日記詳細ビュー本文直下へ閲覧専用の睡眠・運動ブロック（.diary-health-block：「睡眠：6時間43分（深い睡眠2時間7分）」「運動：ゴルフ 5時間56分（17.6km）」、距離0km/未設定時は距離括弧省略・複数種目は行分け・データなし日は非表示）および一覧カードのコンパクトバッジを追加（3-77）",
+        "日記編集保存（submitDiary / saveInlineDiary）およびオフラインキャッシュ（js/offline.js）で既存の sleepWorkout データが欠落・消失しないよう保護（3-77）"
+      ]
+    },
     {
       "version": "v1.55.0",
       "date": "2026-12-06",
