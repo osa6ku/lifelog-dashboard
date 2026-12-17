@@ -1,5 +1,6 @@
-const APP_VERSION = 'v1.57.0';
+const APP_VERSION = 'v1.58.0';
 const DEFAULT_RELEASE_NOTES = [
+  { version: 'v1.58.0', date: '2026-12-18', title: '食事DBを正本・日記は表示専用への一本化（栄養値競合の根本解消・GAS @54）', items: ['GAS（@54）の addDiary / updateDiary で栄養フィールド（mealType / calories / protein / fat / carbs / nutritionRaw / nutritionAdvice）を一切書き込まないよう変更し、?api=diary で食事記録DBから導出した当日合計（derivedNutrition）を返却。analyzeMeal（save: true）の保存先も食事記録DBへ一本化（3-79）', '日記モーダルから栄養入力欄（d-meal-type / d-cal / d-p / d-f / d-c / d-nut-advice）を撤去し、submitDiary / 差分比較 / 自動下書きから栄養項目を完全除外。日記の手書き保存が食事・栄養表示を上書きしない設計へ一本化（3-79）', '日記カード・詳細表示・栄養ビューで食事記録DB（mealData / derivedNutrition）を優先表示しつつ、2026-11-11以前のあすけん移行分など食事DBに該当行がない日に限り日記シート既存値を表示専用フォールバック（案(a)）として維持（3-79）'] },
   { version: 'v1.57.0', date: '2026-12-07', title: '日記ルート・タイムライン表示の改善（未紐づけ写真表示・最終地点2時間キャップ・再訪対応）', items: ['時刻未設定の地点や最初の滞在より前・最終滞在キャップ超過などで滞在区間に紐づかなかった同日の撮影時刻付き写真を、タイムライン下部の「時刻未設定の地点・その他の写真」セクションにサムネイル表示（#modal-image連携・別日/時刻なし除外維持）し、時刻未設定地点がある場合の「🕒 時刻を補完（編集）」導線と末尾「＋ 地点を追加」導線を追加（3-78）', '最終滞在地点の終了区間を23:59固定から「開始時刻＋2時間（当日24:00上限）」キャップへ変更し、範囲内に写真がある場合は「最終写真時刻＋30分（上限内）」で区切るよう改善（キャップ超過写真は「その他の写真」へ分離）（3-78）', 'モーダル・インライン双方の場所追加・候補フィルタで直前以外の同一地点再登録（例：自宅 → 〇〇 → 自宅）を許可し、連続登録の集約ルールを維持したまま非連続再訪を独立した滞在区間・ピン番号・写真紐づけ対象として扱うよう対応（3-78）'] },
   { version: 'v1.56.0', date: '2026-12-07', title: '睡眠・運動データの専用欄（本文分離・GAS @53・ヘルスログブロック表示）', items: ['日記DBに「睡眠運動JSON」列（書式@）を動的確保（ensureDiarySleepWorkoutCol_）し、?api=diary でパース済み sleepWorkout を返却・addDiary / updateDiary で読み書きに対応（updateDiary で sleepWorkout 未指定時は既存セルを絶対に上書きせず保護、深夜バッチ年別Doc同期にも同書式で出力）（3-77）', '日記詳細ビュー本文直下へ閲覧専用の睡眠・運動ブロック（.diary-health-block：「睡眠：6時間43分（深い睡眠2時間7分）」「運動：ゴルフ 5時間56分（17.6km）」、距離0km/未設定時は距離括弧省略・複数種目は行分け・データなし日は非表示）および一覧カードのコンパクトバッジを追加（3-77）', '日記編集保存（submitDiary / saveInlineDiary）およびオフラインキャッシュ（js/offline.js）で既存の sleepWorkout データが欠落・消失しないよう保護（3-77）'] },
   { version: 'v1.55.0', date: '2026-12-06', title: '写真撮影時刻（EXIF優先）の抽出・保存とルート・タイムライン写真連携の本格稼働', items: ['PWA写真添付時、Canvasリサイズ・圧縮前の元File/Blobから外部ライブラリ不要の自前JPEG EXIFパーサ（DateTimeOriginal → DateTimeDigitized → DateTime優先、リトル/ビッグエンディアン・OffsetTimeOriginal対応）で撮影時刻を抽出し、PNG/WebP/HEIC・EXIFなし・破損時は例外なくfile.lastModifiedへフォールバック（3-76b）', 'オフライン送信キュー（IndexedDB photosストア）にも抽出した撮影時刻（ts）を保持し、オンライン復帰時の先行アップロード（uploadDiaryPhoto）から日記保存まで欠落なく連携（3-76b）', 'GAS（@51）で日記DBに「画像撮影日時JSON」列を動的確保（プレーンテキスト書式@）し、imageIdsと1対1一致のJSON配列で保存・?api=diaryで返却（写真一部削除時の同一インデックス削除・過去日記追記時のnullパディング整合維持）し、3-76ルート・タイムラインでの滞在時間帯サムネイル表示＆画像ビューア起動を実データで稼働（3-76b）'] },
@@ -82,6 +83,7 @@ const GAS_API_URL = resolveGasApiUrl();
 let watchData = [];
 let diaryData = [];
 let mealData = [];
+let mealDataLoaded = false;
 let editingWatch = null;
 let editingDiary = null;
 let editingMeal = null;

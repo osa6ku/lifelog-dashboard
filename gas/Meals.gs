@@ -139,32 +139,46 @@ function analyzeMealEntry(payload) {
     result = estimateMealByDictionary_(`${title}\n${body}`, mealTypeHint);
   }
 
-  let updatedEntry = null;
-  if (payload.save && (payload.row || payload.id !== undefined)) {
-    const ss = SpreadsheetApp.openById(DIARY_SS_ID);
-    const sheet = ss.getSheetByName(DIARY_SHEET_NAME);
-    const row = resolveRowByIdOrIndex_(sheet, 1, payload.row, payload.id);
-    if (row >= 2) {
-      writeDiaryNutritionCols_(sheet, row, {
-        mealType: result.mealType,
-        calories: result.calories,
-        protein: result.protein,
-        fat: result.fat,
-        carbs: result.carbs,
-        nutritionAdvice: result.advice,
-      });
-      const cols = getDiaryNutritionCols_(sheet, false);
-      const ssTimeZone = typeof ss.getSpreadsheetTimeZone === 'function' ? ss.getSpreadsheetTimeZone() : getSpreadsheetTimeZoneSafe_(sheet);
-      const updated = sheet.getRange(row, 1, 1, cols.totalCols).getValues()[0];
-      const timeCell = sheet.getRange(row, 4);
-      if (timeCell && typeof timeCell.getDisplayValue === 'function') {
-        updated[3] = timeCell.getDisplayValue();
+  let savedMealEntry = null;
+  if (payload.save) {
+    // 3-79: 栄養分析の保存先を日記DBではなく食事記録DB（addMeal 相当の食事行）へ一本化
+    let dateStr = payload.date ? String(payload.date).slice(0, 10) : '';
+    if (!dateStr && (payload.row || payload.id !== undefined)) {
+      const ss = SpreadsheetApp.openById(DIARY_SS_ID);
+      const diarySheet = ss.getSheetByName(DIARY_SHEET_NAME);
+      if (diarySheet) {
+        const diaryRow = resolveRowByIdOrIndex_(diarySheet, 1, payload.row, payload.id);
+        if (diaryRow >= 2) {
+          dateStr = formatDateVal_(diarySheet.getRange(diaryRow, 2).getValue());
+        }
       }
-      updatedEntry = formatDiaryRow_(row, updated, cols, ssTimeZone);
+    }
+    if (!dateStr) {
+      dateStr = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+    }
+    const validMealTypes = ['朝食', '昼食', '夕食', '間食'];
+    const rawMealType = String(result.mealType || mealTypeHint || '').trim();
+    const mealType = validMealTypes.includes(rawMealType)
+      ? rawMealType
+      : (validMealTypes.includes(mealTypeHint) ? mealTypeHint : '昼食');
+    const dishName = String(payload.dishName || title || '').trim() || `${mealType}の食事`;
+    const added = addMealEntry({
+      date: dateStr,
+      mealType,
+      dishName,
+      calories: result.calories,
+      protein: result.protein,
+      fat: result.fat,
+      carbs: result.carbs,
+      memo: result.advice || '',
+      source: result.source === 'gemini' ? 'analyze_gemini' : 'analyze_dict',
+    });
+    if (added && added.ok && added.entry) {
+      savedMealEntry = added.entry;
     }
   }
 
-  return { ok: true, analysis: result, entry: updatedEntry };
+  return { ok: true, analysis: result, entry: savedMealEntry };
 }
 
 

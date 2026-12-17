@@ -605,17 +605,15 @@ function renderDiaryDetailView(d) {
     ? `<div class="thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img" data-file-id="${esc(fid)}" src="${(thumbMemCache[fid] || placeholder)}" alt="写真${i + 1}" onclick="event.stopPropagation(); openDiaryImageGallery(${rowNum}, '${esc(d.id || '')}', ${i}, '${esc(fid)}', '${esc(urls[i] || '')}')">`).join('')}</div>`
     : (urls.length > 0 ? `<div class="meta-row" style="margin-top:8px;">${urls.map((u, i) => `<a class="q-link" target="_blank" href="${esc(u)}">📷 写真${i + 1}</a>`).join('')}</div>` : '');
 
-  const dayMeals = mealData.filter(m => m.date === d.date).sort((a, b) => (MEAL_ORDER[a.mealType] || 9) - (MEAL_ORDER[b.mealType] || 9));
+  const dayNut = resolveDiaryDayNutrition(d);
   let mealHtml = '';
-  if (dayMeals.length > 0) {
-    const sumK = dayMeals.reduce((s, m) => s + Number(m.calories || 0), 0);
-    const mealPills = dayMeals.map(m => `<span class="meal-badge" style="cursor:pointer;" onclick="event.stopPropagation(); goToMealDate('${esc(d.date)}')">${esc(m.mealType)}: ${esc(m.dishName)}${m.calories ? ` (${esc(m.calories)}kcal)` : ''}</span>`).join(' ');
-    mealHtml = `<div style="margin-top:10px;"><button type="button" class="btn-sm success" onclick="event.stopPropagation(); goToMealDate('${esc(d.date)}')">🍽️ 食事記録へ (${dayMeals.length}食${sumK ? ` / 計${sumK}kcal` : ''}) ›</button><div style="margin-top:4px;">${mealPills}</div></div>`;
-  } else {
-    const hasMeal = d.calories !== '' && d.calories !== undefined && d.calories !== null;
-    if (d.mealType || hasMeal || d.nutritionAdvice) {
-      mealHtml = `<div class="meal-badge" style="margin-top:10px;">🍽️ ${esc(d.mealType || '食事')}${hasMeal ? ` ・ ${esc(d.calories)} kcal` : ''}</div>${d.nutritionAdvice ? `<div class="card-cast">💡 ${esc(d.nutritionAdvice)}</div>` : ''}`;
-    }
+  if (dayNut && (dayNut.source === 'meal_db' || dayNut.source === 'derived')) {
+    const sumK = dayNut.calories;
+    const mealPills = (dayNut.meals || []).map(m => `<span class="meal-badge" style="cursor:pointer;" onclick="event.stopPropagation(); goToMealDate('${esc(d.date)}')">${esc(m.mealType)}: ${esc(m.dishName)}${m.calories ? ` (${esc(m.calories)}kcal)` : ''}</span>`).join(' ');
+    mealHtml = `<div style="margin-top:10px;"><button type="button" class="btn-sm success" onclick="event.stopPropagation(); goToMealDate('${esc(d.date)}')">🍽️ 食事記録へ (${dayNut.count}食${sumK ? ` / 計${sumK}kcal` : ''}) ›</button>${mealPills ? `<div style="margin-top:4px;">${mealPills}</div>` : ''}</div>`;
+  } else if (dayNut && dayNut.source === 'legacy') {
+    const hasMeal = dayNut.calories !== '' && dayNut.calories !== undefined && dayNut.calories !== null;
+    mealHtml = `<div class="meal-badge" style="margin-top:10px;">🍽️ ${esc(dayNut.mealType || '食事')}${hasMeal ? ` ・ ${esc(dayNut.calories)} kcal` : ''}</div>${dayNut.nutritionAdvice ? `<div class="card-cast">💡 ${esc(dayNut.nutritionAdvice)}</div>` : ''}`;
   }
   const timeLabel = d.time ? ` ${d.time}` : '';
   const healthHtml = buildSleepWorkoutDetailHtml(d);
@@ -727,12 +725,6 @@ function captureDiaryModalState() {
       return o;
     }),
     locDraft: document.getElementById('d-loc')?.value || '',
-    mealType: document.getElementById('d-meal-type')?.value || '',
-    cal: document.getElementById('d-cal')?.value || '',
-    p: document.getElementById('d-p')?.value || '',
-    f: document.getElementById('d-f')?.value || '',
-    c: document.getElementById('d-c')?.value || '',
-    advice: document.getElementById('d-nut-advice')?.value || '',
     removedPhotos: Array.from(removedPhotoUrls).sort(),
   });
 }
@@ -768,12 +760,6 @@ function collectDiaryModalDraftData() {
       return o;
     }),
     locDraft: document.getElementById('d-loc')?.value || '',
-    mealType: document.getElementById('d-meal-type')?.value || '',
-    cal: document.getElementById('d-cal')?.value || '',
-    p: document.getElementById('d-p')?.value || '',
-    f: document.getElementById('d-f')?.value || '',
-    c: document.getElementById('d-c')?.value || '',
-    advice: document.getElementById('d-nut-advice')?.value || '',
     entryId: editingDiary ? String(editingDiary.id || '') : '',
     savedAt: Date.now(),
   };
@@ -854,12 +840,6 @@ function applyDiaryAutoDraftToModal(draft) {
   if (draft.title !== undefined) setVal('d-title', draft.title);
   if (draft.body !== undefined) setVal('d-body', draft.body);
   if (draft.locDraft !== undefined) setVal('d-loc', draft.locDraft);
-  if (draft.mealType !== undefined) setVal('d-meal-type', draft.mealType);
-  if (draft.cal !== undefined) setVal('d-cal', draft.cal);
-  if (draft.p !== undefined) setVal('d-p', draft.p);
-  if (draft.f !== undefined) setVal('d-f', draft.f);
-  if (draft.c !== undefined) setVal('d-c', draft.c);
-  if (draft.advice !== undefined) setVal('d-nut-advice', draft.advice);
   if (Array.isArray(draft.locations)) {
     diaryLocations = draft.locations.map(l => {
       const o = {
@@ -893,6 +873,58 @@ function installDiaryAutoDraftListeners() {
   modal.addEventListener('change', onFieldMutate);
 }
 
+function resolveDiaryDayNutrition(d) {
+  if (!d) return null;
+  const dayMeals = (Array.isArray(mealData) ? mealData : [])
+    .filter(m => m && m.date === d.date)
+    .sort((a, b) => (MEAL_ORDER[a.mealType] || 9) - (MEAL_ORDER[b.mealType] || 9) || Number(a.id || 0) - Number(b.id || 0));
+  if (dayMeals.length > 0) {
+    const calories = Math.round(dayMeals.reduce((s, m) => s + Number(m.calories || 0), 0));
+    const protein = Math.round(dayMeals.reduce((s, m) => s + Number(m.protein || 0), 0));
+    const fat = Math.round(dayMeals.reduce((s, m) => s + Number(m.fat || 0), 0));
+    const carbs = Math.round(dayMeals.reduce((s, m) => s + Number(m.carbs || 0), 0));
+    const salt = Math.round(dayMeals.reduce((s, m) => s + Number(m.salt || 0), 0) * 10) / 10;
+    return {
+      source: 'meal_db',
+      count: dayMeals.length,
+      calories,
+      protein,
+      fat,
+      carbs,
+      salt,
+      meals: dayMeals,
+    };
+  }
+  const derived = d.derivedNutrition;
+  const mealsAuthoritative = typeof mealDataLoaded !== 'undefined' && mealDataLoaded;
+  if (!mealsAuthoritative && derived && Number(derived.count || 0) > 0) {
+    return {
+      source: 'derived',
+      count: Number(derived.count || 0),
+      calories: Number(derived.calories || 0),
+      protein: Number(derived.protein || 0),
+      fat: Number(derived.fat || 0),
+      carbs: Number(derived.carbs || 0),
+      salt: Number(derived.salt || 0),
+      meals: Array.isArray(derived.meals) ? derived.meals : [],
+    };
+  }
+  // 3-79 案(a): 食事DBに該当行がない日（2026-11-11以前のあすけん移行分等）に限り、日記シート既存値を表示専用フォールバック
+  const hasLegacyCal = d.calories !== '' && d.calories !== undefined && d.calories !== null;
+  if (d.mealType || hasLegacyCal || d.nutritionAdvice) {
+    return {
+      source: 'legacy',
+      mealType: d.mealType || '食事',
+      calories: hasLegacyCal ? d.calories : '',
+      protein: d.protein !== undefined ? d.protein : '',
+      fat: d.fat !== undefined ? d.fat : '',
+      carbs: d.carbs !== undefined ? d.carbs : '',
+      nutritionAdvice: d.nutritionAdvice || '',
+    };
+  }
+  return null;
+}
+
 function buildDiaryCardHtml(d) {
   const placeholder = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const ids = d.imageIds || [];
@@ -907,15 +939,15 @@ function buildDiaryCardHtml(d) {
     ? `<div class="thumb-strip compact-thumb-strip allow-x-scroll">${ids.map((fid, i) => `<img class="thumb-img compact" data-file-id="${esc(fid)}" src="${placeholder}" alt="写真${i + 1}" onclick="event.stopPropagation(); openDiaryImageGallery(${Number(d.row || 0)}, '${esc(d.id || '')}', ${i}, '${esc(fid)}', '${esc(urls[i] || '')}')">`).join('')}</div>`
     : (urls.length > 0 ? `<div class="meta-row compact-meta">${urls.map((u, i) => `<a class="q-link" target="_blank" href="${esc(u)}">📷 写真${i + 1}</a>`).join('')}</div>` : '');
 
-  const dayMeals = mealData.filter(m => m.date === d.date).sort((a, b) => (MEAL_ORDER[a.mealType] || 9) - (MEAL_ORDER[b.mealType] || 9));
+  const dayNut = resolveDiaryDayNutrition(d);
   let mealBadgeHtml = '';
-  if (dayMeals.length > 0) {
-    const sumK = dayMeals.reduce((s, m) => s + Number(m.calories || 0), 0);
-    mealBadgeHtml = `<span class="meal-badge compact" style="cursor:pointer;" onclick="goToMealDate('${esc(d.date)}')">🍽️${dayMeals.length}食${sumK ? `/${sumK}kcal` : ''}</span>`;
-  } else {
-    const hasMeal = d.calories !== '' && d.calories !== undefined && d.calories !== null;
+  if (dayNut && (dayNut.source === 'meal_db' || dayNut.source === 'derived')) {
+    const sumK = dayNut.calories;
+    mealBadgeHtml = `<span class="meal-badge compact" style="cursor:pointer;" onclick="goToMealDate('${esc(d.date)}')">🍽️${dayNut.count}食${sumK ? `/${sumK}kcal` : ''}</span>`;
+  } else if (dayNut && dayNut.source === 'legacy') {
+    const hasMeal = dayNut.calories !== '' && dayNut.calories !== undefined && dayNut.calories !== null;
     if (d.mealType || hasMeal) {
-      mealBadgeHtml = `<span class="meal-badge compact">🍽️${esc(d.mealType || '食事')}${hasMeal ? ` ${esc(d.calories)}kcal` : ''}</span>`;
+      mealBadgeHtml = `<span class="meal-badge compact">🍽️${esc(dayNut.mealType || '食事')}${hasMeal ? ` ${esc(dayNut.calories)}kcal` : ''}</span>`;
     }
   }
 
@@ -1055,12 +1087,6 @@ function openDiaryModal() {
   document.getElementById('d-title').value = '';
   document.getElementById('d-loc').value = '';
   document.getElementById('d-body').value = '';
-  document.getElementById('d-meal-type').value = '';
-  document.getElementById('d-cal').value = '';
-  document.getElementById('d-p').value = '';
-  document.getElementById('d-f').value = '';
-  document.getElementById('d-c').value = '';
-  document.getElementById('d-nut-advice').value = '';
   document.getElementById('d-photos').value = '';
   renderLocationChips();
   renderEditExistingPhotos(null);
@@ -1106,12 +1132,6 @@ function openEditDiaryModal(row, id) {
   document.getElementById('d-title').value = sanitizeDisplayText(entry.title || '');
   document.getElementById('d-loc').value = '';
   document.getElementById('d-body').value = sanitizeDisplayText(entry.body || '');
-  document.getElementById('d-meal-type').value = entry.mealType || '';
-  document.getElementById('d-cal').value = entry.calories !== '' && entry.calories !== undefined ? entry.calories : '';
-  document.getElementById('d-p').value = entry.protein !== '' && entry.protein !== undefined ? entry.protein : '';
-  document.getElementById('d-f').value = entry.fat !== '' && entry.fat !== undefined ? entry.fat : '';
-  document.getElementById('d-c').value = entry.carbs !== '' && entry.carbs !== undefined ? entry.carbs : '';
-  document.getElementById('d-nut-advice').value = entry.nutritionAdvice || '';
   document.getElementById('d-photos').value = '';
   renderLocationChips();
   renderEditExistingPhotos(entry);
@@ -1229,12 +1249,6 @@ async function submitDiary() {
     locations: locsCopy,
     body,
     photos,
-    mealType: document.getElementById('d-meal-type').value,
-    calories: document.getElementById('d-cal').value,
-    protein: document.getElementById('d-p').value,
-    fat: document.getElementById('d-f').value,
-    carbs: document.getElementById('d-c').value,
-    nutritionAdvice: document.getElementById('d-nut-advice').value,
     clientRequestId: generateClientRequestId(),
   };
   saveLocationToHistory(locsCopy);
@@ -1303,12 +1317,13 @@ async function submitDiary() {
       imageUrls: keptMedia.urls,
       imageIds: keptMedia.ids,
       imageTimestamps: keptMedia.timestamps,
-      mealType: payload.mealType,
-      calories: payload.calories !== '' ? Number(payload.calories) : '',
-      protein: payload.protein !== '' ? Number(payload.protein) : '',
-      fat: payload.fat !== '' ? Number(payload.fat) : '',
-      carbs: payload.carbs !== '' ? Number(payload.carbs) : '',
-      nutritionAdvice: payload.nutritionAdvice,
+      mealType: isEdit ? (targetDiary.mealType || '') : '',
+      calories: isEdit && targetDiary.calories !== undefined ? targetDiary.calories : '',
+      protein: isEdit && targetDiary.protein !== undefined ? targetDiary.protein : '',
+      fat: isEdit && targetDiary.fat !== undefined ? targetDiary.fat : '',
+      carbs: isEdit && targetDiary.carbs !== undefined ? targetDiary.carbs : '',
+      nutritionAdvice: isEdit ? (targetDiary.nutritionAdvice || '') : '',
+      derivedNutrition: isEdit ? (targetDiary.derivedNutrition || null) : null,
       sleepWorkout: isEdit ? (targetDiary.sleepWorkout || null) : null,
       updatedAt: isEdit ? (targetDiary.updatedAt || '') : '',
       _pendingSync: true,
@@ -1395,12 +1410,13 @@ async function submitDiary() {
     imageUrls: keptOnlineMedia.urls,
     imageIds: keptOnlineMedia.ids,
     imageTimestamps: keptOnlineMedia.timestamps,
-    mealType: payload.mealType,
-    calories: payload.calories !== '' ? Number(payload.calories) : '',
-    protein: payload.protein !== '' ? Number(payload.protein) : '',
-    fat: payload.fat !== '' ? Number(payload.fat) : '',
-    carbs: payload.carbs !== '' ? Number(payload.carbs) : '',
-    nutritionAdvice: payload.nutritionAdvice,
+    mealType: isEdit ? (targetDiary.mealType || '') : '',
+    calories: isEdit && targetDiary.calories !== undefined ? targetDiary.calories : '',
+    protein: isEdit && targetDiary.protein !== undefined ? targetDiary.protein : '',
+    fat: isEdit && targetDiary.fat !== undefined ? targetDiary.fat : '',
+    carbs: isEdit && targetDiary.carbs !== undefined ? targetDiary.carbs : '',
+    nutritionAdvice: isEdit ? (targetDiary.nutritionAdvice || '') : '',
+    derivedNutrition: isEdit ? (targetDiary.derivedNutrition || null) : null,
     sleepWorkout: isEdit ? (targetDiary.sleepWorkout || null) : null,
   };
 

@@ -58,6 +58,10 @@ function queryDiaryEntries_(params) {
 
   const filteredCount = filtered.length;
   const entries = limit > 0 ? filtered.slice(offset, offset + limit) : filtered;
+  const derivedMap = buildDailyDerivedNutritionMap_();
+  entries.forEach(d => {
+    d.derivedNutrition = derivedMap[d.date] || null;
+  });
   const hasMore = limit > 0 && (offset + limit < filteredCount);
   const locationPresets = getLocationPresets();
   const yearCounts = buildYearCounts_(all, 'date');
@@ -557,24 +561,85 @@ function saveDiaryPhotos_(dateStr, photos) {
   return { jpgNames, driveUrls, photoTimestamps, firstFileId, failedPhotos };
 }
 
+function aggregateDailyDerivedNutrition_(dateStr, items) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const orderMap = typeof MEAL_ORDER !== 'undefined' ? MEAL_ORDER : { '朝食': 1, '昼食': 2, '夕食': 3, '間食': 4 };
+  const sorted = [...items].sort((a, b) =>
+    (orderMap[a.mealType] || 9) - (orderMap[b.mealType] || 9) || Number(a.id || 0) - Number(b.id || 0)
+  );
+  const calories = Math.round(sorted.reduce((s, x) => s + Number(x.calories || 0), 0));
+  const protein = Math.round(sorted.reduce((s, x) => s + Number(x.protein || 0), 0));
+  const fat = Math.round(sorted.reduce((s, x) => s + Number(x.fat || 0), 0));
+  const carbs = Math.round(sorted.reduce((s, x) => s + Number(x.carbs || 0), 0));
+  const sugar = Math.round(sorted.reduce((s, x) => s + Number(x.sugar || 0), 0) * 10) / 10;
+  const fiber = Math.round(sorted.reduce((s, x) => s + Number(x.fiber || 0), 0) * 10) / 10;
+  const salt = Math.round(sorted.reduce((s, x) => s + Number(x.salt || 0), 0) * 10) / 10;
+  const hasSubCarb = sorted.some(x =>
+    (x.sugar !== '' && x.sugar !== undefined && x.sugar !== null) ||
+    (x.fiber !== '' && x.fiber !== undefined && x.fiber !== null)
+  );
+  return {
+    date: dateStr,
+    count: sorted.length,
+    calories,
+    protein,
+    fat,
+    carbs,
+    sugar,
+    fiber,
+    salt,
+    hasSubCarb,
+    meals: sorted.map(m => ({
+      id: m.id,
+      row: m.row,
+      mealType: m.mealType,
+      dishName: m.dishName,
+      calories: m.calories,
+      protein: m.protein,
+      fat: m.fat,
+      carbs: m.carbs,
+      sugar: m.sugar,
+      fiber: m.fiber,
+      salt: m.salt,
+    })),
+  };
+}
+
+function buildDailyDerivedNutritionMap_() {
+  let meals = [];
+  try {
+    if (typeof getMealEntries === 'function') {
+      meals = getMealEntries() || [];
+    }
+  } catch (e) {
+    return {};
+  }
+  const grouped = {};
+  meals.forEach(m => {
+    const d = String((m && m.date) || '').slice(0, 10);
+    if (!d) return;
+    if (!grouped[d]) grouped[d] = [];
+    grouped[d].push(m);
+  });
+  const out = {};
+  Object.keys(grouped).forEach(dateStr => {
+    out[dateStr] = aggregateDailyDerivedNutrition_(dateStr, grouped[dateStr]);
+  });
+  return out;
+}
+
+function getDerivedNutritionForDate_(dateStr) {
+  const d = String(dateStr || '').slice(0, 10);
+  if (!d) return null;
+  const map = buildDailyDerivedNutritionMap_();
+  return map[d] || null;
+}
+
 function writeDiaryNutritionCols_(sheet, row, payload) {
-  const hasNutrition = payload.mealType !== undefined || payload.calories !== undefined ||
-    payload.protein !== undefined || payload.fat !== undefined || payload.carbs !== undefined ||
-    payload.nutritionAdvice !== undefined;
-  const hasLocs = payload.locations !== undefined;
-  if (!hasNutrition && !hasLocs) return;
+  // 3-79: 食事DBを正本とし、日記シートの栄養列（食事区分・推定カロリー・栄養バランス）には一切書き込まない
+  const hasLocs = payload && payload.locations !== undefined;
+  if (!hasLocs) return;
   const cols = getDiaryNutritionCols_(sheet, true);
-  if (payload.mealType !== undefined && cols.mealTypeCol) {
-    sheet.getRange(row, cols.mealTypeCol).setValue(String(payload.mealType || '').trim());
-  }
-  if (payload.calories !== undefined && cols.caloriesCol) {
-    const calVal = payload.calories === '' || payload.calories === null ? '' : Number(payload.calories);
-    sheet.getRange(row, cols.caloriesCol).setValue(isNaN(calVal) ? '' : calVal);
-  }
-  if ((payload.protein !== undefined || payload.fat !== undefined || payload.carbs !== undefined || payload.nutritionAdvice !== undefined) && cols.nutritionCol) {
-    const nutStr = formatNutritionStr_(payload.protein, payload.fat, payload.carbs, payload.nutritionAdvice);
-    sheet.getRange(row, cols.nutritionCol).setValue(nutStr);
-  }
   if (hasLocs && cols.locJsonCol) {
     const norm = normalizeLocationsPayload_(payload.location, payload.locations);
     const hasExtra = norm.some(l => (l.lat !== null && l.lng !== null) || Boolean(l.time));
@@ -661,6 +726,8 @@ function addDiaryEntry(payload) {
         const dupRow = checkStart + i;
         const dupCols = getDiaryNutritionCols_(sheet, false);
         const dupFull = sheet.getRange(dupRow, 1, 1, dupCols.totalCols).getValues()[0];
+        const dupEntry = formatDiaryRow_(dupRow, dupFull, dupCols, ssTimeZone);
+        dupEntry.derivedNutrition = getDerivedNutritionForDate_(dupEntry.date);
         return {
           ok: true,
           deduplicated: true,
@@ -668,7 +735,7 @@ function addDiaryEntry(payload) {
           row: dupRow,
           date: dateStr,
           needsDocSync: false,
-          entry: formatDiaryRow_(dupRow, dupFull, dupCols, ssTimeZone),
+          entry: dupEntry,
         };
       }
     }
@@ -725,6 +792,8 @@ function addDiaryEntry(payload) {
   // 年別Doc同期はリアルタイム実行を廃止し、深夜バッチ同期対象として年をマーク
   if (docId) markDocYearDirty_(year);
   const colsForFormat = Object.assign({}, cols, { updatedAtCol, imageTimestampsCol, sleepWorkoutCol });
+  const addedEntry = formatDiaryRow_(insertedRow, rowArr, colsForFormat, ssTimeZone);
+  addedEntry.derivedNutrition = getDerivedNutritionForDate_(addedEntry.date);
   const result = {
     ok: true,
     id: nextId,
@@ -735,7 +804,7 @@ function addDiaryEntry(payload) {
     needsDocSync: false,
     docSyncPayload: null,
     failedPhotos,
-    entry: formatDiaryRow_(insertedRow, rowArr, colsForFormat, ssTimeZone),
+    entry: addedEntry,
   };
   if (clientReqId) {
     saveClientRequestReceipt_('diary_add', clientReqId, result);
@@ -744,16 +813,8 @@ function addDiaryEntry(payload) {
 }
 
 function applyDiaryExtraToArray_(rowArr, cols, payload, normLocs) {
-  if (payload.mealType !== undefined && cols.mealTypeCol) {
-    rowArr[cols.mealTypeCol - 1] = String(payload.mealType || '').trim();
-  }
-  if (payload.calories !== undefined && cols.caloriesCol) {
-    const calVal = payload.calories === '' || payload.calories === null ? '' : Number(payload.calories);
-    rowArr[cols.caloriesCol - 1] = isNaN(calVal) ? '' : calVal;
-  }
-  if ((payload.protein !== undefined || payload.fat !== undefined || payload.carbs !== undefined || payload.nutritionAdvice !== undefined) && cols.nutritionCol) {
-    rowArr[cols.nutritionCol - 1] = formatNutritionStr_(payload.protein, payload.fat, payload.carbs, payload.nutritionAdvice);
-  }
+  // 3-79: 食事DBを正本とし、日記シートの栄養列（mealType/calories/protein/fat/carbs/nutritionRaw/nutritionAdvice）は
+  // ペイロードに含まれていても無視して一切書き込まない（既存の過去データは読み取り専用としてそのまま保護）
   if (payload.locations !== undefined && cols.locJsonCol) {
     const locs = normLocs || normalizeLocationsPayload_(payload.location, payload.locations);
     const hasExtra = locs.some(l => (l.lat !== null && l.lng !== null) || Boolean(l.time));
@@ -794,7 +855,9 @@ function updateDiaryEntry(payload) {
     const colsForFormat = Object.assign({}, cols, { updatedAtCol, imageTimestampsCol, sleepWorkoutCol });
     const currentUpdatedAt = updatedAtCol ? formatDiaryUpdatedAtVal_(rowArr[updatedAtCol - 1]) : '';
     if (hasUpdatedAtConflict_(payload.baseUpdatedAt, currentUpdatedAt, Boolean(payload.force))) {
-      return { conflict: true, serverEntry: formatDiaryRow_(row, rowArr, colsForFormat, ssTimeZone) };
+      const conflictEntry = formatDiaryRow_(row, rowArr, colsForFormat, ssTimeZone);
+      conflictEntry.derivedNutrition = getDerivedNutritionForDate_(conflictEntry.date);
+      return { conflict: true, serverEntry: conflictEntry };
     }
     const oldDate = formatDateVal_(rowArr[1]);
     const oldTitle = String(rowArr[4] || '');
@@ -903,6 +966,8 @@ function updateDiaryEntry(payload) {
     if (YEAR_DOC_IDS[newYear]) markDocYearDirty_(newYear);
     if (oldYear && oldYear !== newYear && YEAR_DOC_IDS[oldYear]) markDocYearDirty_(oldYear);
   }
+  const updatedDiaryEntry = formatDiaryRow_(row, rowArr, cols, ssTimeZone);
+  updatedDiaryEntry.derivedNutrition = getDerivedNutritionForDate_(updatedDiaryEntry.date);
   return {
     ok: true,
     docSynced: false,
@@ -910,7 +975,7 @@ function updateDiaryEntry(payload) {
     docSyncSkipped: !docContentChanged,
     needsDocSync: false,
     docSyncPayload: null,
-    entry: formatDiaryRow_(row, rowArr, cols, ssTimeZone),
+    entry: updatedDiaryEntry,
   };
 }
 

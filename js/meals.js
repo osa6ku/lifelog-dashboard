@@ -1,9 +1,14 @@
 async function loadMealsData(shouldRender = true) {
   const data = await apiGet({ api: 'meals' });
   mealData = data.entries || [];
+  mealDataLoaded = true;
   if (shouldRender) {
     renderNutritionView();
     if (diaryData.length > 0) renderDiary();
+    if (typeof activeDetailView !== 'undefined' && activeDetailView && activeDetailView.type === 'diary' && typeof renderDiaryDetailView === 'function') {
+      const cur = diaryData.find(x => Number(x.row) === Number(activeDetailView.row) || String(x.id) === String(activeDetailView.id));
+      if (cur) renderDiaryDetailView(cur);
+    }
   }
 }
 
@@ -158,9 +163,11 @@ function renderNutritionView() {
     }).join('');
   }
 
-  // 〜2026-11-11 あすけん1日まとめ履歴（既存データ保持表示）
-  asukenSumEl.textContent = `📊 1日まとめ履歴（〜2026-11-11 あすけん移行分等: ${diarySummaryEntries.length}日分）`;
-  asukenEl.innerHTML = diarySummaryEntries.slice(0, 130).map(d => `
+  // 3-79 案(a): 〜2026-11-11 あすけん1日まとめ履歴（食事DBに該当行がない日の既存データのみ表示専用フォールバック）
+  const mealDatesSet = new Set(mealData.map(m => m.date).filter(Boolean));
+  const legacyDiarySummaryEntries = diarySummaryEntries.filter(d => !mealDatesSet.has(d.date));
+  asukenSumEl.textContent = `📊 1日まとめ履歴（〜2026-11-11 あすけん移行分等: ${legacyDiarySummaryEntries.length}日分）`;
+  asukenEl.innerHTML = legacyDiarySummaryEntries.slice(0, 130).map(d => `
     <div class="card" style="padding:10px 12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;">
         <strong>${esc(d.date)} (${esc(d.weekday)}) ${esc(d.mealType || '1日まとめ')}</strong>
@@ -299,10 +306,15 @@ async function submitMeal() {
     mealData.push(optimisticItem);
   }
   sortMealsList(mealData);
+  mealDataLoaded = true;
   editingMeal = null;
   closeModals();
   renderNutritionView();
   if (diaryData.length > 0) renderDiary();
+  if (typeof activeDetailView !== 'undefined' && activeDetailView && activeDetailView.type === 'diary' && typeof renderDiaryDetailView === 'function') {
+    const cur = diaryData.find(x => Number(x.row) === Number(activeDetailView.row) || String(x.id) === String(activeDetailView.id));
+    if (cur) renderDiaryDetailView(cur);
+  }
   showToast('食事記録を保存中...', 'info', null, 0);
 
   const sendMeal = async () => {
@@ -338,10 +350,20 @@ async function deleteCurrentMeal() {
   const target = editingMeal;
   const snapshot = mealData.map(x => ({ ...x }));
   mealData = mealData.filter(x => !(target.row && x.row === target.row) && String(x.id) !== String(target.id));
+  mealDataLoaded = true;
+  if (!mealData.some(x => x.date === target.date)) {
+    diaryData.forEach(d => {
+      if (d && d.date === target.date) d.derivedNutrition = null;
+    });
+  }
   editingMeal = null;
   closeModals();
   renderNutritionView();
   if (diaryData.length > 0) renderDiary();
+  if (typeof activeDetailView !== 'undefined' && activeDetailView && activeDetailView.type === 'diary' && typeof renderDiaryDetailView === 'function') {
+    const cur = diaryData.find(x => Number(x.row) === Number(activeDetailView.row) || String(x.id) === String(activeDetailView.id));
+    if (cur) renderDiaryDetailView(cur);
+  }
   showToast('食事記録を削除中...', 'info', null, 0);
 
   try {
@@ -357,38 +379,6 @@ async function deleteCurrentMeal() {
 }
 
 
-async function analyzeMealInModal() {
-  const title = document.getElementById('d-title').value.trim();
-  const body = document.getElementById('d-body').value.trim();
-  const imageIds = editingDiary ? (editingDiary.imageIds || []) : [];
-  if (!title && !body && imageIds.length === 0) {
-    alert('分析する本文または写真が必要です');
-    return;
-  }
-  const btn = document.getElementById('btn-analyze-meal');
-  btn.disabled = true; btn.textContent = '分析中...';
-  try {
-    const res = await apiPost('analyzeMeal', {
-      title, body, imageIds,
-      mealType: document.getElementById('d-meal-type').value,
-      save: false,
-    });
-    if (res && res.ok && res.analysis) {
-      const a = res.analysis;
-      document.getElementById('d-meal-type').value = a.mealType || '昼食';
-      document.getElementById('d-cal').value = a.calories !== undefined ? a.calories : '';
-      document.getElementById('d-p').value = a.protein !== undefined ? a.protein : '';
-      document.getElementById('d-f').value = a.fat !== undefined ? a.fat : '';
-      document.getElementById('d-c').value = a.carbs !== undefined ? a.carbs : '';
-      document.getElementById('d-nut-advice').value = a.advice || '';
-    } else {
-      alert('栄養分析に失敗しました');
-    }
-  } finally {
-    btn.disabled = false; btn.textContent = '✨ 本文・写真から自動分析';
-  }
-}
-
 async function quickAnalyzeMeal(row, id) {
   const entry = diaryData.find(x => (row && x.row === row) || String(x.id) === String(id));
   if (!entry) return;
@@ -398,16 +388,26 @@ async function quickAnalyzeMeal(row, id) {
     const res = await apiPost('analyzeMeal', {
       row: entry.row,
       id: entry.id,
+      date: entry.date,
       title: entry.title,
+      dishName: entry.title || '食事記録',
       body: entry.body,
       imageIds: entry.imageIds || [],
-      mealType: entry.mealType || '',
       save: true,
     });
     if (res && res.ok && res.entry) {
-      const idx = diaryData.findIndex(x => (res.entry.row && x.row === res.entry.row) || String(x.id) === String(res.entry.id));
-      if (idx >= 0) diaryData[idx] = res.entry;
+      // 3-79: analyzeMeal(save: true) の返却 entry は食事DBの食事行
+      const mealEntry = res.entry;
+      const mIdx = mealData.findIndex(x => (mealEntry.row && x.row === mealEntry.row) || (mealEntry.id !== undefined && String(x.id) === String(mealEntry.id)));
+      if (mIdx >= 0) mealData[mIdx] = mealEntry;
+      else mealData.push(mealEntry);
+      sortMealsList(mealData);
+      mealDataLoaded = true;
       renderDiary();
+      if (typeof activeDetailView !== 'undefined' && activeDetailView && activeDetailView.type === 'diary' && typeof renderDiaryDetailView === 'function') {
+        const cur = diaryData.find(x => Number(x.row) === Number(activeDetailView.row) || String(x.id) === String(activeDetailView.id));
+        if (cur) renderDiaryDetailView(cur);
+      }
       if (document.getElementById('view-nutrition').style.display !== 'none') renderNutritionView();
     } else {
       alert('栄養分析に失敗しました');

@@ -1,7 +1,17 @@
 {
-  "version": "v1.57.0",
-  "updatedAt": "2026-12-07T14:52:00+09:00",
+  "version": "v1.58.0",
+  "updatedAt": "2026-12-18T08:40:00+09:00",
   "history": [
+    {
+      "version": "v1.58.0",
+      "date": "2026-12-18",
+      "title": "食事DBを正本・日記は表示専用への一本化（栄養値競合の根本解消・GAS @54）",
+      "items": [
+        "GAS（@54）の addDiary / updateDiary で栄養フィールド（mealType / calories / protein / fat / carbs / nutritionRaw / nutritionAdvice）を一切書き込まないよう変更し、?api=diary で食事記録DBから導出した当日合計（derivedNutrition）を返却。analyzeMeal（save: true）の保存先も食事記録DBへ一本化（3-79）",
+        "日記モーダルから栄養入力欄（d-meal-type / d-cal / d-p / d-f / d-c / d-nut-advice）を撤去し、submitDiary / 差分比較 / 自動下書きから栄養項目を完全除外。日記の手書き保存が食事・栄養表示を上書きしない設計へ一本化（3-79）",
+        "日記カード・詳細表示・栄養ビューで食事記録DB（mealData / derivedNutrition）を優先表示しつつ、2026-11-11以前のあすけん移行分など食事DBに該当行がない日に限り日記シート既存値を表示専用フォールバック（案(a)）として維持（3-79）"
+      ]
+    },
     {
       "version": "v1.57.0",
       "date": "2026-12-07",

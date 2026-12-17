@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.57.0</title>
+  <title>ライフログ・ダッシュボード v1.58.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.57.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.58.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -311,38 +311,6 @@
       <div id="diary-timeline-preview" class="timeline-preview-box" style="display:none;"></div>
     </div>
     <div class="field"><label>本文 *</label><textarea id="d-body" class="editor-body-ta" rows="6" oninput="autoResizeTextarea(this)" placeholder="出来事やメモ..."></textarea></div>
-    <div class="meal-box">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <strong style="font-size:13px;color:#047857;">🍽️ 食事・栄養ログ（任意）</strong>
-        <button type="button" class="btn-sm success" id="btn-analyze-meal" onclick="analyzeMealInModal()">✨ 本文・写真から自動分析</button>
-      </div>
-      <div class="meal-grid">
-        <div class="field" style="margin-bottom:6px;">
-          <label>食事区分</label>
-          <select id="d-meal-type">
-            <option value="">記録なし</option>
-            <option value="朝食">朝食</option>
-            <option value="昼食">昼食</option>
-            <option value="夕食">夕食</option>
-            <option value="間食">間食</option>
-            <option value="1日まとめ">1日まとめ</option>
-          </select>
-        </div>
-        <div class="field" style="margin-bottom:6px;">
-          <label>推定カロリー (kcal)</label>
-          <input id="d-cal" type="number" min="0" placeholder="例: 650">
-        </div>
-      </div>
-      <div class="pfc-grid">
-        <div class="field" style="margin-bottom:6px;"><label>P たんぱく質(g)</label><input id="d-p" type="number" min="0" placeholder="g"></div>
-        <div class="field" style="margin-bottom:6px;"><label>F 脂質(g)</label><input id="d-f" type="number" min="0" placeholder="g"></div>
-        <div class="field" style="margin-bottom:6px;"><label>C 炭水化物(g)</label><input id="d-c" type="number" min="0" placeholder="g"></div>
-      </div>
-      <div class="field" style="margin-bottom:0;">
-        <label>栄養バランス所見・メモ</label>
-        <input id="d-nut-advice" placeholder="自動分析またはメモを入力">
-      </div>
-    </div>
     <div class="field">
       <label id="d-photos-label">写真（自動で1200px以下にリサイズしてDrive保存）</label>
       <div id="d-existing-photos" class="edit-photo-list"></div>
