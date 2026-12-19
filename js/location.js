@@ -76,21 +76,103 @@ function resolveInlineLocationCoords(name, explicitLat, explicitLng) {
   return { lat: null, lng: null };
 }
 
+let locChipIdSeq = 0;
+let pendingChipSearchTarget = null;
+
+function ensureLocationChipId(loc) {
+  if (!loc || typeof loc !== 'object') return '';
+  if (!loc._chipId) {
+    locChipIdSeq += 1;
+    const id = `chip_${Date.now()}_${locChipIdSeq}`;
+    Object.defineProperty(loc, '_chipId', {
+      value: id,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+  return loc._chipId;
+}
+
+function clearPendingChipSearchTarget(mode, rowNum) {
+  if (!pendingChipSearchTarget) return;
+  if (!mode || (pendingChipSearchTarget.mode === mode && (mode !== 'inline' || Number(pendingChipSearchTarget.rowNum) === Number(rowNum)))) {
+    pendingChipSearchTarget = null;
+  }
+}
+
+function resolveTargetChipIndexForUpgrade(list, { chipId, originalName, newName } = {}) {
+  if (!Array.isArray(list) || list.length === 0) return -1;
+  // 1. 呼び出し元チップの一意識別子（_chipId）で特定（非同期完了までの並び替えによる誤上書きを防止）
+  if (chipId) {
+    const byId = list.findIndex(l => l && l._chipId === chipId);
+    if (byId >= 0) return byId;
+  }
+  // 2. 場所入力欄からの同名新規登録等：最も新しい（直近の）同名座標なしチップ1件のみを統合対象とする
+  const orig = String(originalName || '').trim();
+  const next = String(newName || '').trim();
+  for (let i = list.length - 1; i >= 0; i--) {
+    const l = list[i];
+    if (!l || hasValidCoords(l)) continue;
+    if ((orig && l.name === orig) || (next && l.name === next)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function applyCoordUpgradeInPlace(list, idx, { name, lat, lng }) {
+  if (!Array.isArray(list) || idx < 0 || idx >= list.length) return null;
+  const prev = list[idx];
+  const prevTime = prev ? normalizeLocationTimeStr(prev.time) : '';
+  const prevChipId = prev ? ensureLocationChipId(prev) : '';
+  const nextLoc = {
+    name: String(name || (prev && prev.name) || '').trim(),
+    lat: Number(lat),
+    lng: Number(lng),
+  };
+  if (prevTime) nextLoc.time = prevTime;
+  if (prevChipId) {
+    Object.defineProperty(nextLoc, '_chipId', {
+      value: prevChipId,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  } else {
+    ensureLocationChipId(nextLoc);
+  }
+  list[idx] = nextLoc;
+  return nextLoc;
+}
+
 function buildInlineLocChipsHtml(rowNum) {
   const r = Number(rowNum);
   const len = inlineDiaryLocations.length;
   return inlineDiaryLocations.map((l, idx) => {
+    ensureLocationChipId(l);
     const coordTag = (l.lat !== null && l.lng !== null) ? ' title="座標あり"' : '';
     const hasCoord = l.lat !== null && l.lng !== null;
     const tVal = normalizeLocationTimeStr(l.time);
     const timeCtrl = `<input type="time" class="loc-time-input" value="${esc(tVal)}" onchange="updateInlineDiaryLocationTime(${r}, ${idx}, this.value)" onclick="event.stopPropagation()" aria-label="${esc(l.name)}の時刻" title="滞在・訪問時刻（任意）">${tVal ? `<button type="button" class="loc-time-clear-btn" onclick="event.stopPropagation(); updateInlineDiaryLocationTime(${r}, ${idx}, '')" title="時刻をクリア">🕒✕</button>` : ''}`;
     const osmBtn = hasCoord
       ? ''
-      : `<button type="button" onclick="openOsmRegisterFromEditChip('inline', ${idx}, ${r})" title="この地点をOSMに登録・座標を設定">🌍</button>`;
+      : `<button type="button" onclick="openOsmRegisterFromEditChip('inline', ${idx}, ${r})" title="この地点をOSMに登録・座標を設定">🌍</button><button type="button" onclick="searchInlineCoordsForChip(${r}, ${idx})" title="この場所の座標を検索して設定">🔍</button>`;
     const leftBtn = (len > 1 && idx > 0) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, -1)" title="前へ">◀</button>` : '';
     const rightBtn = (len > 1 && idx < len - 1) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, 1)" title="後ろへ">▶</button>` : '';
     return `<span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}"${coordTag}>${hasCoord ? '📍' : '🏷️'} ${esc(l.name)}${timeCtrl}${osmBtn}${leftBtn}${rightBtn}<button type="button" onclick="removeInlineDiaryLocation(${r}, ${idx})" title="削除">×</button></span>`;
   }).join('');
+}
+
+function searchInlineCoordsForChip(rowNum, idx) {
+  const r = Number(rowNum);
+  const loc = inlineDiaryLocations[Number(idx)];
+  if (!loc) return;
+  const chipId = ensureLocationChipId(loc);
+  pendingChipSearchTarget = { mode: 'inline', rowNum: r, chipId, originalName: loc.name };
+  const input = document.getElementById(`inline-loc-input-diary-${r}`);
+  if (input) input.value = loc.name;
+  searchInlineLocationByKeyword(r);
 }
 
 function updateInlineDiaryLocationTime(rowNum, idx, newTime) {
@@ -203,6 +285,39 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng, opts 
   const input = document.getElementById(`inline-loc-input-diary-${r}`);
   const statusEl = document.getElementById(`inline-loc-status-diary-${r}`);
   const hasExplicit = hasValidCoords({ lat: explicitLat, lng: explicitLng });
+  const explicitTargetChipId = (opts && opts.targetChipId)
+    ? String(opts.targetChipId)
+    : ((hasExplicit && pendingChipSearchTarget && pendingChipSearchTarget.mode === 'inline' && Number(pendingChipSearchTarget.rowNum) === r)
+      ? pendingChipSearchTarget.chipId
+      : '');
+  const explicitTargetOrigName = (opts && opts.targetOriginalName)
+    ? String(opts.targetOriginalName)
+    : ((explicitTargetChipId && pendingChipSearchTarget) ? pendingChipSearchTarget.originalName : '');
+  if (explicitTargetChipId && hasExplicit) {
+    clearPendingChipSearchTarget('inline', r);
+    const targetIdx = resolveTargetChipIndexForUpgrade(inlineDiaryLocations, {
+      chipId: explicitTargetChipId,
+      originalName: explicitTargetOrigName,
+      newName: name,
+    });
+    if (targetIdx >= 0) {
+      const upgraded = applyCoordUpgradeInPlace(inlineDiaryLocations, targetIdx, {
+        name,
+        lat: Number(explicitLat),
+        lng: Number(explicitLng),
+      });
+      inlineDiaryOrigCoords.set(upgraded.name, { lat: upgraded.lat, lng: upgraded.lng });
+      saveLocationToHistory([upgraded]);
+      renderInlineDiaryLocChips(r);
+      if (input) input.value = '';
+      closeInlineLocSuggestions(r);
+      if (statusEl) {
+        statusEl.textContent = `座標を更新しました: ${upgraded.name} (${upgraded.lat.toFixed(4)}, ${upgraded.lng.toFixed(4)})`;
+      }
+      if (!skipFocus) returnFocusToDiaryBody('inline', r);
+      return;
+    }
+  }
   const lastIdx = inlineDiaryLocations.length - 1;
   const last = lastIdx >= 0 ? inlineDiaryLocations[lastIdx] : null;
   const explicitTime = (opts && opts.time !== undefined) ? normalizeLocationTimeStr(opts.time) : '';
@@ -250,6 +365,7 @@ function addInlineDiaryLocation(rowNum, rawName, explicitLat, explicitLng, opts 
     : resolveDefaultLocationTimeForDate(entryObj ? entryObj.date : '');
   const addedLoc = { name, lat: coords.lat, lng: coords.lng };
   if (defaultTime) addedLoc.time = defaultTime;
+  ensureLocationChipId(addedLoc);
   inlineDiaryLocations.push(addedLoc);
   if (hasValidCoords(addedLoc)) {
     inlineDiaryOrigCoords.set(name, { lat: addedLoc.lat, lng: addedLoc.lng });
@@ -272,10 +388,16 @@ function addInlineDiaryLocationFromInput(rowNum) {
   const rawVal = input.value.trim();
   if (!rawVal) return;
   addInlineDiaryLocation(r, rawVal, null, null, { skipFocusReturn: true });
-  const added = inlineDiaryLocations.find(l => l.name === rawVal);
+  let added = null;
+  for (let i = inlineDiaryLocations.length - 1; i >= 0; i--) {
+    if (inlineDiaryLocations[i] && inlineDiaryLocations[i].name === rawVal && !hasValidCoords(inlineDiaryLocations[i])) {
+      added = inlineDiaryLocations[i];
+      break;
+    }
+  }
   let osmOpened = false;
   if (added && !hasValidCoords(added)) {
-    osmOpened = Boolean(promptOsmRegistrationIfUnmatched({ name: rawVal, mode: 'inline', rowNum: r }));
+    osmOpened = Boolean(promptOsmRegistrationIfUnmatched({ name: rawVal, mode: 'inline', rowNum: r, chipId: ensureLocationChipId(added) }));
   }
   if (!osmOpened) {
     returnFocusToDiaryBody('inline', r);
@@ -741,6 +863,7 @@ function renderLocationChips() {
       wrap.innerHTML = '';
     } else {
       wrap.innerHTML = diaryLocations.map((loc, idx) => {
+        ensureLocationChipId(loc);
         const hasCoord = loc.lat !== null && loc.lng !== null;
         const tVal = normalizeLocationTimeStr(loc.time);
         const timeCtrl = `<input type="time" class="loc-time-input" value="${esc(tVal)}" onchange="updateDiaryLocationTime(${idx}, this.value)" aria-label="${esc(loc.name)}の時刻" title="滞在・訪問時刻（任意）">${tVal ? `<button type="button" class="loc-time-clear-btn" onclick="updateDiaryLocationTime(${idx}, '')" title="時刻をクリア">🕒✕</button>` : ''}`;
@@ -775,11 +898,13 @@ function updateDiaryLocationTime(idx, newTime) {
 function searchCoordsForChip(idx) {
   const loc = diaryLocations[idx];
   if (!loc) return;
+  const chipId = ensureLocationChipId(loc);
+  pendingChipSearchTarget = { mode: 'modal', rowNum: null, chipId, originalName: loc.name };
   document.getElementById('d-loc').value = loc.name;
   searchLocationByKeyword();
 }
 
-function addDiaryLocation(item) {
+function addDiaryLocation(item, opts = {}) {
   const modalDate = typeof document !== 'undefined' ? (document.getElementById('d-date')?.value || '') : '';
   const hasExplicitTime = item && typeof item === 'object' && item.time !== undefined;
   const resolvedTime = hasExplicitTime
@@ -801,6 +926,21 @@ function addDiaryLocation(item) {
       obj.lng = preset.lng;
     }
   }
+  const targetChipId = (opts && opts.targetChipId) ? String(opts.targetChipId) : '';
+  const targetOrigName = (opts && opts.targetOriginalName) ? String(opts.targetOriginalName) : '';
+  if (targetChipId && hasValidCoords(obj)) {
+    const targetIdx = resolveTargetChipIndexForUpgrade(diaryLocations, {
+      chipId: targetChipId,
+      originalName: targetOrigName,
+      newName: obj.name,
+    });
+    if (targetIdx >= 0) {
+      applyCoordUpgradeInPlace(diaryLocations, targetIdx, obj);
+      renderLocationChips();
+      if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
+      return 'updated';
+    }
+  }
   const lastIdx = diaryLocations.length - 1;
   const last = lastIdx >= 0 ? diaryLocations[lastIdx] : null;
   let action = 'added';
@@ -808,6 +948,7 @@ function addDiaryLocation(item) {
     if (obj.lat !== null && obj.lng !== null) {
       if (isSameLocationSpot(last, obj)) {
         if (obj.time && obj.time !== (last.time || '')) {
+          ensureLocationChipId(obj);
           diaryLocations.push(obj);
         } else {
           action = 'duplicate';
@@ -818,11 +959,13 @@ function addDiaryLocation(item) {
         action = 'updated';
       }
     } else if (obj.time && obj.time !== (last.time || '')) {
+      ensureLocationChipId(obj);
       diaryLocations.push(obj);
     } else {
       action = 'duplicate';
     }
   } else {
+    ensureLocationChipId(obj);
     diaryLocations.push(obj);
   }
   renderLocationChips();
@@ -843,7 +986,7 @@ function addLocationFromInput() {
   if (names.length === 1) {
     const added = diaryLocations[diaryLocations.length - 1];
     if (added && added.name === names[0] && !hasValidCoords(added)) {
-      osmOpened = Boolean(promptOsmRegistrationIfUnmatched({ name: names[0], mode: 'modal', rowNum: null }));
+      osmOpened = Boolean(promptOsmRegistrationIfUnmatched({ name: names[0], mode: 'modal', rowNum: null, chipId: ensureLocationChipId(added) }));
     }
   }
   if (!osmOpened) {
@@ -1186,7 +1329,15 @@ function selectLocationCandidate(idx) {
   const it = lastLocationCandidates[idx];
   if (!it) return;
   const locObj = { name: it.name, lat: it.lat !== undefined ? it.lat : null, lng: it.lng !== undefined ? it.lng : null };
-  const action = addDiaryLocation(locObj);
+  let addOpts = {};
+  if (pendingChipSearchTarget && pendingChipSearchTarget.mode === 'modal' && hasValidCoords(locObj)) {
+    addOpts = {
+      targetChipId: pendingChipSearchTarget.chipId,
+      targetOriginalName: pendingChipSearchTarget.originalName,
+    };
+    pendingChipSearchTarget = null;
+  }
+  const action = addDiaryLocation(locObj, addOpts);
   saveLocationToHistory([locObj]);
   document.getElementById('d-loc').value = '';
   const coordNote = (locObj.lat !== null && locObj.lat !== undefined) ? ` (${Number(locObj.lat).toFixed(4)}, ${Number(locObj.lng).toFixed(4)})` : '';
@@ -1307,13 +1458,13 @@ function buildOsmTagsForCategory(name, category, note) {
   return tags;
 }
 
-function promptOsmRegistrationIfUnmatched({ name, mode, rowNum }) {
+function promptOsmRegistrationIfUnmatched({ name, mode, rowNum, chipId }) {
   const cleanName = String(name || '').trim();
   if (!cleanName) return false;
   if (typeof confirm !== 'function') return false;
   const ok = confirm(`「${cleanName}」は座標が見つかりませんでした。\nOpenStreetMap（OSM）にも登録しますか？\n（OK：現在地GPSからピン位置を調整して登録 / キャンセル：名称のみで日記に追加）`);
   if (!ok) return false;
-  openOsmRegisterModal({ name: cleanName, mode, rowNum, source: 'new_spot' });
+  openOsmRegisterModal({ name: cleanName, mode, rowNum, source: 'new_spot', chipId: chipId || '' });
   return true;
 }
 
@@ -1321,18 +1472,28 @@ function openOsmRegisterFromEditChip(mode, idx, rowNum) {
   const list = mode === 'inline' ? inlineDiaryLocations : diaryLocations;
   const loc = list[Number(idx)];
   if (!loc) return;
+  const chipId = ensureLocationChipId(loc);
   openOsmRegisterModal({
     name: loc.name,
     mode: mode === 'inline' ? 'inline' : 'modal',
     rowNum: mode === 'inline' ? Number(rowNum) : null,
     source: 'badge',
+    chipId,
   });
 }
 
 function openOsmRegisterFromSearch(mode, rowNum, query) {
   const clean = String(query || '').trim();
   if (!clean) return;
-  if (mode === 'inline' && rowNum !== null && rowNum !== undefined) {
+  const normalizedMode = mode === 'inline' ? 'inline' : 'modal';
+  const normalizedRow = normalizedMode === 'inline' ? Number(rowNum) : null;
+  let inheritedChipId = '';
+  if (pendingChipSearchTarget && pendingChipSearchTarget.mode === normalizedMode &&
+      (normalizedMode !== 'inline' || Number(pendingChipSearchTarget.rowNum) === normalizedRow)) {
+    inheritedChipId = pendingChipSearchTarget.chipId || '';
+    pendingChipSearchTarget = null;
+  }
+  if (normalizedMode === 'inline' && rowNum !== null && rowNum !== undefined) {
     closeInlineLocSuggestions(Number(rowNum));
   } else {
     const box = document.getElementById('loc-suggestions');
@@ -1343,9 +1504,10 @@ function openOsmRegisterFromSearch(mode, rowNum, query) {
   }
   openOsmRegisterModal({
     name: clean,
-    mode: mode === 'inline' ? 'inline' : 'modal',
-    rowNum: mode === 'inline' ? Number(rowNum) : null,
+    mode: normalizedMode,
+    rowNum: normalizedRow,
     source: 'search_fallback',
+    chipId: inheritedChipId,
   });
 }
 
@@ -1564,7 +1726,7 @@ function refreshOsmRegisterGps() {
   );
 }
 
-function openOsmRegisterModal({ name, mode, rowNum, source, diaryId, diaryDate }) {
+function openOsmRegisterModal({ name, mode, rowNum, source, diaryId, diaryDate, chipId }) {
   const cleanName = String(name || '').trim();
   const launchSource = source || 'new_spot';
   osmRegisterContext = {
@@ -1574,6 +1736,7 @@ function openOsmRegisterModal({ name, mode, rowNum, source, diaryId, diaryDate }
     diaryId: diaryId ? String(diaryId) : '',
     diaryDate: diaryDate ? String(diaryDate) : '',
     source: launchSource,
+    chipId: chipId ? String(chipId) : '',
     alreadyQueued: false,
   };
   const nameEl = document.getElementById('osm-reg-name');
@@ -1884,10 +2047,20 @@ async function confirmOsmRegisterModal() {
   let diaryDate = '';
   if (ctx.mode === 'inline' && ctx.rowNum !== null) {
     const r = Number(ctx.rowNum);
-    const idx = inlineDiaryLocations.findIndex(l => l.name === ctx.originalName || l.name === name);
-    const nextLoc = { name, lat, lng };
-    if (idx >= 0) inlineDiaryLocations[idx] = nextLoc;
-    else inlineDiaryLocations.push(nextLoc);
+    const idx = resolveTargetChipIndexForUpgrade(inlineDiaryLocations, {
+      chipId: ctx.chipId,
+      originalName: ctx.originalName,
+      newName: name,
+    });
+    let nextLoc;
+    if (idx >= 0) {
+      nextLoc = applyCoordUpgradeInPlace(inlineDiaryLocations, idx, { name, lat, lng });
+    } else {
+      nextLoc = { name, lat, lng };
+      ensureLocationChipId(nextLoc);
+      inlineDiaryLocations.push(nextLoc);
+    }
+    clearPendingChipSearchTarget('inline', r);
     inlineDiaryOrigCoords.set(name, { lat, lng });
     saveLocationToHistory([nextLoc]);
     renderInlineDiaryLocChips(r);
@@ -1899,10 +2072,20 @@ async function confirmOsmRegisterModal() {
       diaryDate = String(entry.date || '');
     }
   } else {
-    const idx = diaryLocations.findIndex(l => l.name === ctx.originalName || l.name === name);
-    const nextLoc = { name, lat, lng };
-    if (idx >= 0) diaryLocations[idx] = nextLoc;
-    else diaryLocations.push(nextLoc);
+    const idx = resolveTargetChipIndexForUpgrade(diaryLocations, {
+      chipId: ctx.chipId,
+      originalName: ctx.originalName,
+      newName: name,
+    });
+    let nextLoc;
+    if (idx >= 0) {
+      nextLoc = applyCoordUpgradeInPlace(diaryLocations, idx, { name, lat, lng });
+    } else {
+      nextLoc = { name, lat, lng };
+      ensureLocationChipId(nextLoc);
+      diaryLocations.push(nextLoc);
+    }
+    clearPendingChipSearchTarget('modal', null);
     saveLocationToHistory([nextLoc]);
     renderLocationChips();
     if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();

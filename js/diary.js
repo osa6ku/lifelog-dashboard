@@ -1240,7 +1240,11 @@ async function submitDiary() {
   const timeEl = document.getElementById('d-time');
   const timeVal = timeEl ? String(timeEl.value || '').trim() : '';
   const titleVal = document.getElementById('d-title').value;
-  const locsCopy = diaryLocations.map(l => ({ ...l }));
+  const locsCopy = diaryLocations.map(l => {
+    const o = { name: l.name, lat: l.lat, lng: l.lng };
+    if (l.time) o.time = l.time;
+    return o;
+  });
   const payload = {
     date: dateVal,
     time: timeVal,

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifelog-dashboard-v1.58.0';
+const CACHE_NAME = 'lifelog-dashboard-v1.59.0';
 const SHELL_ASSETS = [
   './',
   './index.html',
