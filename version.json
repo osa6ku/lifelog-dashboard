@@ -1,7 +1,16 @@
 {
-  "version": "v1.61.1",
-  "updatedAt": "2026-12-21T14:50:00+09:00",
+  "version": "v1.61.2",
+  "updatedAt": "2026-12-21T15:13:00+09:00",
   "history": [
+    {
+      "version": "v1.61.2",
+      "date": "2026-12-21",
+      "title": "更新バナー残存不具合の解消＆forceAppUpdate無限リロード防止（3-84）",
+      "items": [
+        "checkForUpdate() でリモート version.json と現行 APP_VERSION が一致した際、#update-banner の show クラス・インライン display・#new-ver-label を確実にリセットし、v1.61.1 で発生していた更新バナー残存不具合を解消（version.json 取得失敗時は既存状態を変更しない）（3-84）",
+        "forceAppUpdate() の再読込へ上限回数ガード（最大2回・sessionStorage保持）を導入し、キャッシュ不整合等による無限リロードを防止（バージョン一致確認時にカウンタ自動リセット）（3-84）"
+      ]
+    },
     {
       "version": "v1.61.1",
       "date": "2026-12-21",

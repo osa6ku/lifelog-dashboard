@@ -305,30 +305,103 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+const FORCE_UPDATE_ATTEMPTS_KEY = 'lifelog_force_update_attempts_v1';
+const FORCE_UPDATE_MAX_ATTEMPTS = 2;
+const FORCE_UPDATE_WINDOW_MS = 2 * 60 * 1000;
+
+function readForceUpdateAttemptState() {
+  try {
+    const raw = sessionStorage.getItem(FORCE_UPDATE_ATTEMPTS_KEY);
+    if (!raw) return { version: APP_VERSION, count: 0, ts: 0 };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { version: APP_VERSION, count: 0, ts: 0 };
+    const expired = !parsed.ts || (Date.now() - Number(parsed.ts)) > FORCE_UPDATE_WINDOW_MS;
+    if (expired || String(parsed.version || '') !== String(APP_VERSION)) {
+      return { version: APP_VERSION, count: 0, ts: 0 };
+    }
+    return {
+      version: String(APP_VERSION),
+      count: Math.max(0, Number(parsed.count || 0)),
+      ts: Number(parsed.ts || 0),
+    };
+  } catch (_) {
+    return { version: APP_VERSION, count: 0, ts: 0 };
+  }
+}
+
+function clearForceUpdateAttemptState() {
+  try {
+    sessionStorage.removeItem(FORCE_UPDATE_ATTEMPTS_KEY);
+  } catch (_) { /* ignore */ }
+}
+
+function resetUpdateBannerUi() {
+  const banner = document.getElementById('update-banner');
+  const label = document.getElementById('new-ver-label');
+  if (banner) {
+    banner.classList.remove('show');
+    if (banner.style) banner.style.display = '';
+  }
+  if (label) label.textContent = '';
+}
+
 async function checkForUpdate() {
   try {
     const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) return null;
     const info = await res.json();
-    if (info && info.version && info.version !== APP_VERSION) {
-      document.getElementById('new-ver-label').textContent = info.version;
-      document.getElementById('update-banner').classList.add('show');
+    if (info && info.version) {
+      if (info.version !== APP_VERSION) {
+        const label = document.getElementById('new-ver-label');
+        const banner = document.getElementById('update-banner');
+        if (label) label.textContent = info.version;
+        if (banner) {
+          if (banner.style) banner.style.display = '';
+          banner.classList.add('show');
+        }
+      } else {
+        // 3-84: バージョン一致時はバナー表示状態と再読込カウンタを確実にリセット
+        resetUpdateBannerUi();
+        clearForceUpdateAttemptState();
+      }
     }
     return info;
   } catch (e) {
+    // 取得失敗時は既存バナー状態を変更しない
     return null;
   }
 }
 
 async function manualCheckUpdate() {
   const btn = document.getElementById('btn-check-update');
-  btn.disabled = true;
-  btn.textContent = '確認中...';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '確認中...';
+  }
   await checkForUpdate();
-  await forceAppUpdate();
+  const res = await forceAppUpdate();
+  if (res && res.skipped && btn) {
+    btn.disabled = false;
+    btn.textContent = '🔄 更新';
+  }
 }
 
 async function forceAppUpdate() {
+  const attemptState = readForceUpdateAttemptState();
+  if (attemptState.count >= FORCE_UPDATE_MAX_ATTEMPTS) {
+    // 3-84: 無限リロード防止（上限回数到達時は再照合のみ実施して停止）
+    await checkForUpdate();
+    const btn = document.getElementById('btn-check-update');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔄 更新';
+    }
+    if (typeof showToast === 'function') {
+      showToast('更新の再読込上限に達しました。最新化されない場合はページを手動で再読み込みしてください', 'info', null, 4000);
+    }
+    return { skipped: true, reason: 'max_attempts', count: attemptState.count };
+  }
+  const nextCount = attemptState.count + 1;
   try {
     if ('caches' in window) {
       const keys = await caches.keys();
@@ -342,8 +415,14 @@ async function forceAppUpdate() {
       await clearOfflineCacheOnly();
     }
     sessionStorage.clear();
+    sessionStorage.setItem(FORCE_UPDATE_ATTEMPTS_KEY, JSON.stringify({
+      version: APP_VERSION,
+      count: nextCount,
+      ts: Date.now(),
+    }));
   } catch (e) { /* ignore */ }
   location.replace(`${location.pathname}?v=${Date.now()}`);
+  return { skipped: false, count: nextCount };
 }
 
 function switchTab(tab, opts = {}) {

@@ -1,5 +1,6 @@
-const APP_VERSION = 'v1.61.1';
+const APP_VERSION = 'v1.61.2';
 const DEFAULT_RELEASE_NOTES = [
+  { version: 'v1.61.2', date: '2026-12-21', title: '更新バナー残存不具合の解消＆forceAppUpdate無限リロード防止（3-84）', items: ['checkForUpdate() でリモート version.json と現行 APP_VERSION が一致した際、#update-banner の show クラス・インライン display・#new-ver-label を確実にリセットし、v1.61.1 で発生していた更新バナー残存不具合を解消（version.json 取得失敗時は既存状態を変更しない）（3-84）', 'forceAppUpdate() の再読込へ上限回数ガード（最大2回・sessionStorage保持）を導入し、キャッシュ不整合等による無限リロードを防止（バージョン一致確認時にカウンタ自動リセット）（3-84）'] },
   { version: 'v1.61.1', date: '2026-12-21', title: '運動タブアイコンをスニーカーSVGへ変更（3-83フォローアップ）', items: ['下部タブバーの運動タブアイコンを走る人からスニーカー（viewBox 0 0 24 24 / 24×24px / stroke-width 2.2）へ変更し、非アクティブ時は輪郭線（#64748B）、アクティブ時は同一形状のブライトレッド（#EF4444）塗り潰し＋15%ピル背景へ統一（他の4タブ・GASは変更なし）（3-83フォローアップ）'] },
   { version: 'v1.61.0', date: '2026-12-21', title: 'オフラインキャッシュのバージョン不整合自動無効化＆タブバー5色・15%ピル背景適用', items: ['IndexedDB オフライン閲覧キャッシュ（cache ストア）へ APP_VERSION を付与し、オンライン起動時・強制更新時・読み取り時にバージョン不一致キャッシュを自動無効化して最新データを再取得するよう改善（未送信キュー・写真ストアは保護、通信失敗・オフライン時のみフォールバック維持）（3-83）', '下部5タブ（鑑賞記録・日記・食事・栄養・睡眠・運動）のテーマカラーを #8B5CF6 / #F59E0B / #10B981 / #6366F1 / #EF4444、ピル背景を15%透過（--tab-*-bg）へ統一（3-83）'] },
   { version: 'v1.60.1', date: '2026-12-21', title: 'タブバーのタブ別テーマカラー・アクティブ塗り潰し（fill）／ピル背景切替対応', items: ['下部5タブ（鑑賞記録・日記・食事・栄養・睡眠・運動）にタブ別のテーマカラーおよびピル背景（--tab-watch-bg / --tab-diary-bg / --tab-nutrition-bg / --tab-sleep-bg / --tab-exercise-bg）を定義（3-82）', '非アクティブ時は輪郭線（.icon-outline / stroke）、アクティブ時はテーマカラー塗り潰し（.icon-filled / fill）＋ピル背景へ切り替わるSF Symbols準拠の表現へブラッシュアップ（初期表示「日記」・aria-label維持）（3-82）'] },
