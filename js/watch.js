@@ -120,7 +120,7 @@ async function loadWatchData(opts = {}) {
   }
 
   const applyWatchOfflineCache = async (offlineReason) => {
-    const cache = typeof getOfflineCacheEntry === 'function' ? await getOfflineCacheEntry('watch') : null;
+    const cache = typeof getOfflineCacheEntry === 'function' ? await getOfflineCacheEntry('watch', { allowStaleOnOffline: true }) : null;
     const queue = typeof getOfflineQueueItems === 'function' ? await getOfflineQueueItems() : [];
     const baseEntries = cache && Array.isArray(cache.entries) ? cache.entries : [];
     if (cache) {

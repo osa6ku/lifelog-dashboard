@@ -279,6 +279,9 @@ window.onload = () => {
     navigator.serviceWorker.register(`./sw.js?v=${encodeURIComponent(APP_VERSION)}`).catch(() => {});
   }
   checkForUpdate();
+  if (typeof invalidateStaleOfflineCacheOnVersionMismatch === 'function') {
+    invalidateStaleOfflineCacheOnVersionMismatch().catch(() => {});
+  }
   if (typeof renderOfflineStatusBar === 'function') renderOfflineStatusBar();
   if (typeof flushOfflineQueue === 'function') flushOfflineQueue();
   switchTab('diary');
@@ -334,6 +337,9 @@ async function forceAppUpdate() {
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
       await Promise.all(regs.map(r => r.unregister()));
+    }
+    if (typeof clearOfflineCacheOnly === 'function') {
+      await clearOfflineCacheOnly();
     }
     sessionStorage.clear();
   } catch (e) { /* ignore */ }

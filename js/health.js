@@ -122,7 +122,7 @@ async function ensureHealthDiaryData(forceReload = false) {
   }
   if (typeof isAppOffline === 'function' && isAppOffline()) {
     if (typeof getOfflineCacheEntry === 'function') {
-      const cache = await getOfflineCacheEntry('diary');
+      const cache = await getOfflineCacheEntry('diary', { allowStaleOnOffline: true });
       if (cache && Array.isArray(cache.entries)) {
         healthDiaryData = cache.entries.slice();
         return healthDiaryData;

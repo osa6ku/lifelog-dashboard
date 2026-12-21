@@ -7,16 +7,16 @@
       --muted: #6b7280;
       --border: #e5e7eb;
       --radius: 14px;
-      --tab-watch: #7c3aed;
-      --tab-watch-bg: rgba(124, 58, 237, 0.13);
-      --tab-diary: #1a73e8;
-      --tab-diary-bg: rgba(26, 115, 232, 0.13);
-      --tab-nutrition: #ea580c;
-      --tab-nutrition-bg: rgba(234, 88, 12, 0.13);
-      --tab-sleep: #4f46e5;
-      --tab-sleep-bg: rgba(79, 70, 229, 0.13);
-      --tab-exercise: #0f9d58;
-      --tab-exercise-bg: rgba(15, 157, 88, 0.13);
+      --tab-watch: #8B5CF6;
+      --tab-watch-bg: rgba(139, 92, 246, 0.15);
+      --tab-diary: #F59E0B;
+      --tab-diary-bg: rgba(245, 158, 11, 0.15);
+      --tab-nutrition: #10B981;
+      --tab-nutrition-bg: rgba(16, 185, 129, 0.15);
+      --tab-sleep: #6366F1;
+      --tab-sleep-bg: rgba(99, 102, 241, 0.15);
+      --tab-exercise: #EF4444;
+      --tab-exercise-bg: rgba(239, 68, 68, 0.15);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {

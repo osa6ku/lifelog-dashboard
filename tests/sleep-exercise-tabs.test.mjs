@@ -208,3 +208,56 @@ test('3-81 Frontend: 5 icon-only SVG tabs, midnight-crossing avg time, sleep & e
   assert.equal(elements.get('view-sleep').style.display, 'none');
   assert.equal(elements.get('nav-exercise').classList.contains('active'), true);
 });
+
+test('3-83: 5-tab theme colors (#8B5CF6/#F59E0B/#10B981/#6366F1/#EF4444) + 15% pill bg & offline cache version invalidation', async () => {
+  const css = fs.readFileSync(path.join(process.cwd(), 'css/style.css'), 'utf8');
+  const expectedColors = [
+    ['watch', '#8B5CF6', 'rgba(139, 92, 246, 0.15)'],
+    ['diary', '#F59E0B', 'rgba(245, 158, 11, 0.15)'],
+    ['nutrition', '#10B981', 'rgba(16, 185, 129, 0.15)'],
+    ['sleep', '#6366F1', 'rgba(99, 102, 241, 0.15)'],
+    ['exercise', '#EF4444', 'rgba(239, 68, 68, 0.15)'],
+  ];
+  for (const [k, hex, bg] of expectedColors) {
+    assert.ok(css.includes(`--tab-${k}: ${hex};`), `Expected --tab-${k}: ${hex}`);
+    assert.ok(css.includes(`--tab-${k}-bg: ${bg};`), `Expected --tab-${k}-bg: ${bg}`);
+  }
+
+  // Offline cache version invalidation when online, fallback preserved when offline/network failure
+  let isOnline = true;
+  const { ctx } = loadFrontendContext({
+    navigator: {
+      get onLine() { return isOnline; },
+    },
+  });
+  ctx.resetOfflineStoreForTest();
+
+  // Seed stale cache from older version + pending queue item
+  await ctx.idbPut('cache', { key: 'diary', appVersion: 'v1.59.0', entries: [{ id: 1, title: '旧キャッシュ' }] }, 'key');
+  await ctx.idbPut('queue', { queueId: 'q1', kind: 'diary', action: 'updateDiary', payload: { id: 1 } }, 'queueId');
+
+  // While offline, stale cache is still returned as fallback and NOT invalidated
+  isOnline = false;
+  const offlineRes = await ctx.invalidateStaleOfflineCacheOnVersionMismatch();
+  assert.deepEqual(Array.from(offlineRes.invalidated), []);
+  const fallbackEntry = await ctx.getOfflineCacheEntry('diary');
+  assert.ok(fallbackEntry && fallbackEntry.entries[0].title === '旧キャッシュ');
+
+  // Even if online during a network-failure fallback (allowStaleOnOffline: true), stale cache is returned
+  isOnline = true;
+  const netFailFallback = await ctx.getOfflineCacheEntry('diary', { allowStaleOnOffline: true });
+  assert.ok(netFailFallback && netFailFallback.entries[0].title === '旧キャッシュ');
+
+  // On normal online check / startup invalidation, stale cache is invalidated while queue is preserved
+  const invRes = await ctx.invalidateStaleOfflineCacheOnVersionMismatch();
+  assert.deepEqual(Array.from(invRes.invalidated), ['diary']);
+  assert.equal(await ctx.getOfflineCacheEntry('diary'), null);
+  const queueAfter = await ctx.getOfflineQueueItems();
+  assert.equal(queueAfter.length, 1, 'Pending offline queue must be preserved on cache invalidation');
+
+  // Saving fresh cache stamps current APP_VERSION and reads back cleanly online
+  await ctx.saveOfflineCache('diary', { entries: [{ id: 2, title: '最新キャッシュ' }] });
+  const fresh = await ctx.getOfflineCacheEntry('diary');
+  assert.ok(fresh && fresh.appVersion === vm.runInContext('APP_VERSION', ctx));
+  assert.equal(fresh.entries[0].title, '最新キャッシュ');
+});

@@ -32,7 +32,7 @@ async function loadDiaryData(forceRenderNut, opts = {}) {
   }
 
   const applyDiaryOfflineCache = async (offlineReason) => {
-    const cache = typeof getOfflineCacheEntry === 'function' ? await getOfflineCacheEntry('diary') : null;
+    const cache = typeof getOfflineCacheEntry === 'function' ? await getOfflineCacheEntry('diary', { allowStaleOnOffline: true }) : null;
     const queue = typeof getOfflineQueueItems === 'function' ? await getOfflineQueueItems() : [];
     const baseEntries = cache && Array.isArray(cache.entries) ? cache.entries : [];
     if (cache) {

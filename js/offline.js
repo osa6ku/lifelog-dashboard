@@ -170,12 +170,52 @@ async function getOfflineQueueItems() {
   return list.sort((a, b) => Number(a.seq || 0) - Number(b.seq || 0) || Number(a.createdAt || 0) - Number(b.createdAt || 0));
 }
 
-async function getOfflineCacheEntry(kind) {
-  return idbGet('cache', kind);
+function getOfflineCacheVersion() {
+  return (typeof APP_VERSION === 'string' && APP_VERSION) ? APP_VERSION : 'unknown';
+}
+
+async function getOfflineCacheEntry(kind, opts = {}) {
+  const entry = await idbGet('cache', kind);
+  if (!entry) return null;
+  const curVer = getOfflineCacheVersion();
+  const cachedVer = String(entry.appVersion || '');
+  if (cachedVer !== curVer) {
+    // 3-83: バージョン不一致のキャッシュはオンライン時に無効化（通信失敗・オフライン時のみフォールバック維持）
+    if (!opts.allowStaleOnOffline && !isAppOffline()) {
+      await idbDelete('cache', kind);
+      return null;
+    }
+  }
+  return entry;
+}
+
+async function clearOfflineCacheOnly() {
+  // 送信キュー（queue）や未送信写真（photos）は保護し、閲覧キャッシュ（cache）のみ無効化
+  await Promise.all([
+    idbDelete('cache', 'diary'),
+    idbDelete('cache', 'watch'),
+  ]);
+}
+
+async function invalidateStaleOfflineCacheOnVersionMismatch() {
+  if (isAppOffline()) return { invalidated: [] };
+  const curVer = getOfflineCacheVersion();
+  const all = await idbGetAll('cache');
+  const invalidated = [];
+  for (const item of all) {
+    if (!item || !item.key) continue;
+    if (String(item.appVersion || '') !== curVer) {
+      await idbDelete('cache', item.key);
+      invalidated.push(item.key);
+    }
+  }
+  return { invalidated };
 }
 
 async function saveOfflineCache(kind, payload) {
-  const prev = (await idbGet('cache', kind)) || {};
+  const prevRaw = await idbGet('cache', kind);
+  const curVer = getOfflineCacheVersion();
+  const prev = (prevRaw && String(prevRaw.appVersion || '') === curVer) ? prevRaw : {};
   const entries = Array.isArray(payload.entries) ? payload.entries : (prev.entries || []);
   let trimmedEntries = entries;
   if (kind === 'diary') {
@@ -198,6 +238,7 @@ async function saveOfflineCache(kind, payload) {
     ...prev,
     ...payload,
     key: kind,
+    appVersion: curVer,
     entries: trimmedEntries,
     lastSyncedAt: payload.lastSyncedAt || Date.now(),
   };
