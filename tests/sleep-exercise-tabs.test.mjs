@@ -260,4 +260,17 @@ test('3-83: 5-tab theme colors (#8B5CF6/#F59E0B/#10B981/#6366F1/#EF4444) + 15% p
   const fresh = await ctx.getOfflineCacheEntry('diary');
   assert.ok(fresh && fresh.appVersion === vm.runInContext('APP_VERSION', ctx));
   assert.equal(fresh.entries[0].title, '最新キャッシュ');
+
+  // 3-83 follow-up: Exercise tab icon is a sneaker with identical outline/filled silhouette, stroke-width 2.2, inactive #64748B
+  const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+  const exBtnMatch = html.match(/id="nav-exercise"[\s\S]*?<\/button>/);
+  assert.ok(exBtnMatch, 'nav-exercise button should exist');
+  const exBtnHtml = exBtnMatch[0];
+  assert.equal(exBtnHtml.includes('<circle'), false, 'Exercise icon should be a sneaker, not a running figure');
+  assert.ok(exBtnHtml.includes('stroke-width="2.2"'), 'Exercise sneaker SVG should use stroke-width 2.2');
+  const outlinePath = exBtnHtml.match(/class="icon-outline"[\s\S]*?<path d="([^"]+)"/);
+  const filledPath = exBtnHtml.match(/class="icon-filled"[\s\S]*?<path d="([^"]+)"/);
+  assert.ok(outlinePath && filledPath, 'Exercise sneaker should have outline and filled paths');
+  assert.equal(outlinePath[1], filledPath[1], 'Exercise sneaker outline and filled silhouettes must be identical');
+  assert.ok(css.includes('#nav-exercise { color: #64748B; }'), 'Inactive exercise tab should use #64748B');
 });

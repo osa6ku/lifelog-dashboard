@@ -187,6 +187,7 @@
     #nav-nutrition.active .nav-icon-wrap { background: var(--tab-nutrition-bg); }
     #nav-sleep.active { color: var(--tab-sleep); }
     #nav-sleep.active .nav-icon-wrap { background: var(--tab-sleep-bg); }
+    #nav-exercise { color: #64748B; }
     #nav-exercise.active { color: var(--tab-exercise); }
     #nav-exercise.active .nav-icon-wrap { background: var(--tab-exercise-bg); }
     .modal-backdrop {
