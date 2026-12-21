@@ -228,3 +228,51 @@ test('3-80 CSS .loc-time-input enforces font-size >= 16px, flex-shrink: 0, min-w
   assert.ok(chipBlock, '.loc-chip rule must exist');
   assert.match(chipBlock[1], /flex-wrap\s*:\s*wrap/, '.loc-chip should allow wrapping on narrow viewports');
 });
+
+test('3-85 CSS .loc-time-input overrides .field input specificity and constrains width inside .loc-chip', () => {
+  const css = fs.readFileSync(path.resolve('css/style.css'), 'utf8');
+  const ruleMatch = css.match(/([^{}]*\.loc-time-input)\s*\{([^}]*)\}/);
+  assert.ok(ruleMatch, '.loc-time-input rule must exist');
+  const selector = ruleMatch[1];
+  const body = ruleMatch[2];
+  assert.match(selector, /\.field\s+\.loc-chip\s+input\.loc-time-input/, 'selector must beat .field input (0,1,1) specificity');
+  assert.match(selector, /\.loc-chip\s+input\.loc-time-input/, 'selector must cover inline .loc-chip context');
+  assert.match(body, /width\s*:\s*auto/, 'must reset width: 100% from .field input to auto');
+  assert.match(body, /max-width\s*:\s*100%/, 'must cap max-width at 100% of chip');
+  assert.doesNotMatch(body, /max-width\s*:\s*none/, 'must not allow unbounded max-width: none');
+  assert.match(body, /flex\s*:\s*0\s+0\s+auto/, 'must set flex: 0 0 auto');
+  assert.match(body, /padding\s*:\s*2px\s+6px/, 'must override .field input padding: 10px 12px');
+  assert.match(body, /box-sizing\s*:\s*border-box/, 'must use border-box');
+  const fsMatch = body.match(/font-size\s*:\s*(\d+)px/);
+  assert.ok(fsMatch && Number(fsMatch[1]) >= 16, 'must keep font-size >= 16px to prevent iOS Safari zoom');
+});
+
+test('3-85 5+ location chips preserve time edit and chip controls without splitting', () => {
+  const { els, document } = createBaseDom();
+  const { ctx } = loadFrontendContext({
+    extraGlobals: { document },
+  });
+  ctx.showToast = () => {};
+  vm.runInContext(`
+    diaryLocations = [
+      { name: '自宅', lat: 35.60, lng: 139.61, time: '08:00' },
+      { name: '会社', lat: 35.65, lng: 139.70, time: '09:30' },
+      { name: '純豆腐 中山豆腐店', lat: 35.66, lng: 139.71, time: '12:15' },
+      { name: 'カフェ', lat: null, lng: null, time: '15:00' },
+      { name: '佳照庵', lat: 35.61, lng: 139.62, time: '19:30' },
+    ];
+    renderLocationChips();
+    updateDiaryLocationTime(2, '12:45');
+  `, ctx);
+  const locs = vm.runInContext('diaryLocations', ctx);
+  assert.equal(locs.length, 5);
+  assert.equal(locs[2].time, '12:45');
+  const html = els.get('d-loc-chips').innerHTML;
+  assert.equal((html.match(/class="loc-time-input"/g) || []).length, 5);
+  assert.match(html, /value="12:45"/);
+  assert.match(html, /removeDiaryLocation\(2\)/);
+  assert.match(html, /moveDiaryLocation\(2,\s*-1\)/);
+  assert.match(html, /moveDiaryLocation\(2,\s*1\)/);
+  assert.match(html, /searchCoordsForChip\(3\)/);
+  assert.match(html, /openOsmRegisterFromEditChip\('modal',\s*3\)/);
+});

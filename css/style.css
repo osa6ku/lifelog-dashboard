@@ -424,7 +424,7 @@
     .loc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
     .loc-chip {
       display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px;
-      max-width: 100%;
+      max-width: 100%; box-sizing: border-box;
       background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd;
       padding: 4px 8px; border-radius: 14px; font-size: 12px; font-weight: 600;
     }
@@ -1094,7 +1094,11 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* 3-75 / 3-80: 場所チップ時刻入力・タイムライン下書きプレビューUI（font-size>=16px / flex-shrink:0 / min-widthで見切れ・iOSズーム防止） */
+    /* 3-75 / 3-80 / 3-85: 場所チップ時刻入力・タイムライン下書きプレビューUI
+       .field input (0,1,1) の width:100% / padding:10px 12px に負けない詳細度で制御し、
+       iOS Safari 自動ズーム防止 (font-size>=16px) を維持しつつチップ枠内へ収める */
+    .field .loc-chip input.loc-time-input,
+    .loc-chip input.loc-time-input,
     .loc-time-input {
       font-size: 16px;
       line-height: 1.2;
@@ -1103,10 +1107,12 @@
       border-radius: 6px;
       background: #ffffff;
       color: #1e293b;
-      height: 30px;
+      height: auto;
+      min-height: 30px;
       min-width: 112px;
       width: auto;
-      max-width: none;
+      max-width: 100%;
+      flex: 0 0 auto;
       flex-shrink: 0;
       box-sizing: border-box;
       font-variant-numeric: tabular-nums;
