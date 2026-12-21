@@ -197,15 +197,20 @@ function computeBodyTextareaMaxHeightPx(opts = {}) {
     : (typeof window !== 'undefined' ? window.visualViewport : null);
   const vvH = (vv && typeof vv.height === 'number' && vv.height > 0) ? Number(vv.height) : winH;
   const visibleH = Math.min(winH, vvH);
-  const ratio = winW > 768 ? 0.50 : 0.42;
+  const ratio = winW > 768 ? 0.68 : 0.58;
   const baseRatioCap = Math.round(winH * ratio);
-  const reservePx = opts.isInline ? 110 : 140;
-  const fitVisibleCap = Math.max(108, Math.round(visibleH - reservePx));
-  return Math.max(108, Math.min(baseRatioCap, fitVisibleCap));
+  const reservePx = opts.isInline ? 104 : 104;
+  const fitVisibleCap = Math.max(124, Math.round(visibleH - reservePx));
+  return Math.max(124, Math.min(baseRatioCap, fitVisibleCap));
 }
 
 function autoResizeTextarea(el, minH = 124) {
   if (!el || !el.style) return 0;
+  const modalContainer = typeof el.closest === 'function' ? el.closest('.modal') : null;
+  if (modalContainer && modalContainer.classList && modalContainer.classList.contains('is-body-expanded')) {
+    el._pendingAutoResizeMinH = 0;
+    return 0;
+  }
   if (typeof isImeActivelyComposing === 'function' && isImeActivelyComposing(null, el)) {
     el._pendingAutoResizeMinH = minH;
     return 0;
@@ -216,7 +221,13 @@ function autoResizeTextarea(el, minH = 124) {
   const maxH = isBodyTa ? computeBodyTextareaMaxHeightPx({ isInline }) : 0;
   const effectiveMinH = maxH > 0 ? Math.min(minH, maxH) : minH;
 
-  const modalContainer = typeof el.closest === 'function' ? el.closest('.modal') : null;
+  // 3-86: すでに maxH 上限へ到達し長文が溢れている間は height='auto' の毎打鍵リフロー＆scrollTop上書きを回避
+  if (maxH > 0 && el.style.height === `${maxH}px` && Number(el.scrollHeight || 0) > maxH + 4) {
+    el.style.maxHeight = `${maxH}px`;
+    el.style.overflowY = 'auto';
+    return maxH;
+  }
+
   const prevModalScroll = modalContainer && typeof modalContainer.scrollTop === 'number' ? modalContainer.scrollTop : null;
   const prevTaScroll = typeof el.scrollTop === 'number' ? el.scrollTop : 0;
 
@@ -236,6 +247,43 @@ function autoResizeTextarea(el, minH = 124) {
     el.scrollTop = prevTaScroll;
   }
   return nextH;
+}
+
+function toggleBodyEditorExpand(mode, forceState) {
+  if (typeof document === 'undefined') return false;
+  const isWatch = mode === 'watch';
+  const modalId = isWatch ? 'modal-watch' : 'modal-diary';
+  const taId = isWatch ? 'w-memo' : 'd-body';
+  const btnId = isWatch ? 'btn-expand-w-memo' : 'btn-expand-d-body';
+  const modal = document.getElementById(modalId);
+  const sheet = modal && typeof modal.querySelector === 'function' ? modal.querySelector('.modal') : null;
+  const ta = document.getElementById(taId);
+  const btn = document.getElementById(btnId);
+  if (!sheet || !sheet.classList) return false;
+  const nextExpanded = typeof forceState === 'boolean'
+    ? forceState
+    : !sheet.classList.contains('is-body-expanded');
+  sheet.classList.toggle('is-body-expanded', nextExpanded);
+  if (btn) {
+    btn.textContent = nextExpanded ? '⤡ 戻す' : '⤢ 広く書く';
+    if (typeof btn.setAttribute === 'function') {
+      btn.setAttribute('aria-expanded', nextExpanded ? 'true' : 'false');
+    }
+  }
+  if (ta) {
+    if (!nextExpanded) {
+      autoResizeTextarea(ta, 124);
+    }
+    if (typeof forceState !== 'boolean' && typeof ta.focus === 'function') {
+      try { ta.focus({ preventScroll: true }); } catch (_) { ta.focus(); }
+    }
+  }
+  return nextExpanded;
+}
+
+function resetBodyEditorExpand() {
+  toggleBodyEditorExpand('diary', false);
+  toggleBodyEditorExpand('watch', false);
 }
 
 function ensureBodyTextareaVisible(el) {

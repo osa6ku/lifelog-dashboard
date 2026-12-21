@@ -12,22 +12,22 @@ test('3-70 Watch UI unifies memo label to 本文 across modal, detail, and inlin
   const css = fs.readFileSync(path.join(REPO, 'css/style.css'), 'utf8');
 
   assert.ok(
-    /<div class="field"><label>本文<\/label><textarea id="w-memo" class="editor-body-ta"/.test(html),
+    /<div class="field editor-body-field">[\s\S]*?<label for="w-memo">本文<\/label>[\s\S]*?<textarea id="w-memo" class="editor-body-ta"/.test(html),
     '#w-memo in #modal-watch must use label 本文 and class editor-body-ta'
   );
   assert.ok(
-    /<div class="field"><label>本文 \*<\/label><textarea id="d-body" class="editor-body-ta"/.test(html),
+    /<div class="field editor-body-field">[\s\S]*?<label for="d-body">本文 \*<\/label>[\s\S]*?<textarea id="d-body" class="editor-body-ta"/.test(html),
     '#d-body in #modal-diary must share class editor-body-ta'
   );
   assert.ok(!html.includes('<label>メモ・感想</label>'), 'old メモ・感想 label must not remain in index.html');
   assert.ok(!html.includes('<label>感想・メモ</label>'), 'old 感想・メモ label must not remain in index.html');
 
-  // Shared CSS check: font-size >= 16px, overscroll-behavior: contain, touch-action: pan-y, hybrid max-height
+  // Shared CSS check: font-size >= 16px, overscroll-behavior: contain, touch-action: pan-y, hybrid max-height (3-86 expanded caps)
   assert.ok(/\.editor-body-ta\s*\{[\s\S]*?font-size:\s*16px;/.test(css), '.editor-body-ta must set font-size: 16px');
   assert.ok(/\.editor-body-ta\s*\{[\s\S]*?overscroll-behavior:\s*contain;/.test(css), '.editor-body-ta must contain overscroll');
   assert.ok(/\.editor-body-ta\s*\{[\s\S]*?touch-action:\s*pan-y;/.test(css), '.editor-body-ta must set touch-action: pan-y');
-  assert.ok(/\.editor-body-ta\s*\{[\s\S]*?max-height:\s*var\(--editor-body-max-h,\s*42dvh\);/.test(css));
-  assert.ok(/@media\s*\(min-width:\s*769px\)[\s\S]*?\.editor-body-ta\s*\{[\s\S]*?max-height:\s*var\(--editor-body-max-h,\s*50vh\);/.test(css));
+  assert.ok(/\.editor-body-ta\s*\{[\s\S]*?max-height:\s*var\(--editor-body-max-h,\s*58dvh\);/.test(css));
+  assert.ok(/@media\s*\(min-width:\s*769px\)[\s\S]*?\.editor-body-ta\s*\{[\s\S]*?max-height:\s*var\(--editor-body-max-h,\s*68vh\);/.test(css));
 
   const { ctx, elements } = loadFrontendContext({
     extraGlobals: { innerWidth: 390, innerHeight: 844 },
@@ -249,14 +249,14 @@ test('3-70 Hybrid body textarea height auto-grows short text, caps long text at 
   Object.defineProperty(ctx, 'innerWidth', { get: () => winW, configurable: true });
   Object.defineProperty(ctx, 'innerHeight', { get: () => winH, configurable: true });
 
-  // Pure max-height formula verification
-  // Mobile (393x852, keyboard closed) -> round(852 * 0.42) = 358px
-  assert.equal(ctx.computeBodyTextareaMaxHeightPx({ innerWidth: 393, innerHeight: 852, visualViewport: { height: 852 } }), 358);
-  // Desktop/Mac (1280x900) -> round(900 * 0.50) = 450px
-  assert.equal(ctx.computeBodyTextareaMaxHeightPx({ innerWidth: 1280, innerHeight: 900, visualViewport: { height: 900 } }), 450);
-  // Mobile with software keyboard open (vv.height = 460) -> min(358, 460 - 140 = 320) = 320px (fits with 60px fixed bar inside 460px!)
+  // Pure max-height formula verification (3-86 raised caps: 58% mobile / 68% PC, 104px reserve)
+  // Mobile (393x852, keyboard closed) -> round(852 * 0.58) = 494px
+  assert.equal(ctx.computeBodyTextareaMaxHeightPx({ innerWidth: 393, innerHeight: 852, visualViewport: { height: 852 } }), 494);
+  // Desktop/Mac (1280x900) -> round(900 * 0.68) = 612px
+  assert.equal(ctx.computeBodyTextareaMaxHeightPx({ innerWidth: 1280, innerHeight: 900, visualViewport: { height: 900 } }), 612);
+  // Mobile with software keyboard open (vv.height = 460) -> min(494, 460 - 104 = 356) = 356px (fits with 60px fixed bar inside 460px!)
   const kbMaxH = ctx.computeBodyTextareaMaxHeightPx({ innerWidth: 393, innerHeight: 852, visualViewport: { height: 460 } });
-  assert.equal(kbMaxH, 320);
+  assert.equal(kbMaxH, 356);
   assert.ok(kbMaxH + 62 <= 460, 'capped body height + fixed action bar must fit inside visualViewport.height');
 
   // Hybrid autoResizeTextarea behavior: short vs long
@@ -265,21 +265,36 @@ test('3-70 Hybrid body textarea height auto-grows short text, caps long text at 
   bodyEl.closest = (sel) => (sel === '.modal' ? modalSheet : null);
   bodyEl.getBoundingClientRect = () => ({ top: 520 - modalSheet.scrollTop, bottom: 520 - modalSheet.scrollTop + parseInt(bodyEl.style.height || '200', 10) });
 
-  // Short text (scrollHeight 150 <= 358) -> auto-grows to 154px, overflowY hidden
+  // Short text (scrollHeight 150 <= 494) -> auto-grows to 154px, overflowY hidden
   bodyEl.scrollHeight = 150;
   const shortH = ctx.autoResizeTextarea(bodyEl, 124);
   assert.equal(shortH, 154);
   assert.equal(bodyEl.style.height, '154px');
   assert.equal(bodyEl.style.overflowY, 'hidden');
 
-  // Long text (scrollHeight 2400 > 358) -> capped at 358px, switches to internal scroll (overflowY auto)
+  // Long text (scrollHeight 2400 > 494) -> capped at 494px, switches to internal scroll (overflowY auto)
   bodyEl.scrollHeight = 2400;
   bodyEl.scrollTop = 1800;
   const longH = ctx.autoResizeTextarea(bodyEl, 124);
-  assert.equal(longH, 358);
-  assert.equal(bodyEl.style.height, '358px');
+  assert.equal(longH, 494);
+  assert.equal(bodyEl.style.height, '494px');
   assert.equal(bodyEl.style.overflowY, 'auto');
   assert.equal(bodyEl.scrollTop, 1800, 'internal scrollTop must be preserved during autoResizeTextarea on long articles');
+
+  // 3-86: Subsequent keystrokes while already capped at 494px skip height='auto' reflow & scrollTop overwrite
+  let heightWrites = 0;
+  let curH = bodyEl.style.height;
+  Object.defineProperty(bodyEl.style, 'height', {
+    get: () => curH,
+    set: (v) => { heightWrites++; curH = v; },
+    configurable: true,
+  });
+  bodyEl.scrollTop = 1920;
+  assert.equal(ctx.autoResizeTextarea(bodyEl, 124), 494);
+  assert.equal(heightWrites, 0, 'must skip height=auto thrash when already capped and overflowing');
+  assert.equal(bodyEl.scrollTop, 1920, 'must not overwrite scrollTop during long-text fast-path');
+  delete bodyEl.style.height;
+  bodyEl.style.height = '494px';
 
   // Keyboard opens via VisualViewport -> shrinks bodyEl height & scrolls modalSheet so bodyEl sits above fixed bar
   const diaryModal = ctx.document.getElementById('modal-diary');
@@ -291,8 +306,8 @@ test('3-70 Hybrid body textarea height auto-grows short text, caps long text at 
   ctx.installDiaryKeyboardViewportTracker();
   mockVv.height = 460;
   vvListeners.resize();
-  assert.equal(bodyEl.style.height, '320px', 'textarea height shrinks dynamically when keyboard opens');
-  assert.equal(diaryModal.style['--editor-body-max-h'], '320px');
+  assert.equal(bodyEl.style.height, '356px', 'textarea height shrinks dynamically when keyboard opens');
+  assert.equal(diaryModal.style['--editor-body-max-h'], '356px');
   assert.ok(modalSheet.scrollTop > 0, 'modal sheet scrolls down so body textarea stays visible above keyboard + fixed bar');
 
   // IME composition guard on autoResizeTextarea: deferred during composition, flushed on compositionend
@@ -489,4 +504,74 @@ test('3-70 Diary location history is hidden by default on open, toggles via 履�
   ctx.addInlineDiaryLocation(10, '渋谷書店', '35.65', '139.70');
   assert.equal(inlineBox.classList.contains('open'), false);
   assert.equal(focusLog[focusLog.length - 1], 'inline-ta-diary-10', 'inline candidate selection returns focus to inline body textarea');
+});
+
+test('3-86 Focus-expand mode eliminates double scroll for both diary (#d-body) and watch (#w-memo) and resets on closeModals', () => {
+  const html = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(REPO, 'css/style.css'), 'utf8');
+
+  assert.ok(html.includes('id="btn-expand-d-body"') && html.includes("toggleBodyEditorExpand('diary')"), 'diary modal must have expand toggle button');
+  assert.ok(html.includes('id="btn-expand-w-memo"') && html.includes("toggleBodyEditorExpand('watch')"), 'watch modal must have expand toggle button');
+  assert.ok(/\.modal\.is-body-expanded\s*\{[\s\S]*?overflow:\s*hidden;/.test(css), 'expanded modal must disable outer scroll to eliminate double scroll');
+  assert.ok(/\.modal\.is-body-expanded\s+\.editor-body-ta\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?max-height:\s*none !important;/.test(css), 'expanded body textarea must fill modal height');
+  assert.ok(/@media\s*\(min-width:\s*769px\)[\s\S]*?\.modal-diary-sheet,\s*\n\s*\.modal-watch-sheet\s*\{[\s\S]*?max-width:\s*820px;/.test(css), 'PC modals must widen to 820px');
+
+  const { ctx } = loadFrontendContext({
+    extraGlobals: { innerWidth: 390, innerHeight: 844 },
+  });
+
+  const makeSheet = () => {
+    const cls = new Set();
+    return {
+      classList: {
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c),
+        contains: (c) => cls.has(c),
+        toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))),
+      },
+    };
+  };
+  const diarySheet = makeSheet();
+  const watchSheet = makeSheet();
+  const diaryModal = ctx.document.getElementById('modal-diary');
+  const watchModal = ctx.document.getElementById('modal-watch');
+  diaryModal.querySelector = (sel) => (sel === '.modal' ? diarySheet : null);
+  watchModal.querySelector = (sel) => (sel === '.modal' ? watchSheet : null);
+
+  const dBody = ctx.document.getElementById('d-body');
+  const wMemo = ctx.document.getElementById('w-memo');
+  dBody.closest = (sel) => (sel === '.modal' ? diarySheet : null);
+  wMemo.closest = (sel) => (sel === '.modal' ? watchSheet : null);
+  const attachAttrs = (el) => {
+    const map = {};
+    el.setAttribute = (k, v) => { map[k] = String(v); };
+    el.getAttribute = (k) => (k in map ? map[k] : null);
+    return el;
+  };
+  const dBtn = attachAttrs(ctx.document.getElementById('btn-expand-d-body'));
+  const wBtn = attachAttrs(ctx.document.getElementById('btn-expand-w-memo'));
+
+  // Toggle diary expand ON
+  assert.equal(ctx.toggleBodyEditorExpand('diary'), true);
+  assert.equal(diarySheet.classList.contains('is-body-expanded'), true);
+  assert.equal(dBtn.textContent, '⤡ 戻す');
+  assert.equal(dBtn.getAttribute('aria-expanded'), 'true');
+  // autoResizeTextarea must skip when expanded (CSS flex owns height)
+  assert.equal(ctx.autoResizeTextarea(dBody, 124), 0);
+
+  // Toggle watch expand ON
+  assert.equal(ctx.toggleBodyEditorExpand('watch'), true);
+  assert.equal(watchSheet.classList.contains('is-body-expanded'), true);
+  assert.equal(wBtn.textContent, '⤡ 戻す');
+  assert.equal(wBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(ctx.autoResizeTextarea(wMemo, 124), 0);
+
+  // closeModals(true) must reset both expanded states cleanly
+  ctx.closeModals(true);
+  assert.equal(diarySheet.classList.contains('is-body-expanded'), false);
+  assert.equal(watchSheet.classList.contains('is-body-expanded'), false);
+  assert.equal(dBtn.textContent, '⤢ 広く書く');
+  assert.equal(wBtn.textContent, '⤢ 広く書く');
+  assert.equal(dBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(wBtn.getAttribute('aria-expanded'), 'false');
 });

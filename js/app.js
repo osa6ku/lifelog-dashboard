@@ -936,6 +936,7 @@ function closeModals(force = false) {
     clearPendingOsmQueueItems();
   }
   document.querySelectorAll('.modal-backdrop.open').forEach(m => m.classList.remove('open'));
+  if (typeof resetBodyEditorExpand === 'function') resetBodyEditorExpand();
   if (typeof syncDetailMapModalOcclusion === 'function') syncDetailMapModalOcclusion();
   if (typeof syncActiveDetailNavButtons === 'function') syncActiveDetailNavButtons();
   if (typeof updateAllFixedActionBarPositions === 'function') {
