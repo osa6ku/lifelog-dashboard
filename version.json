@@ -1,7 +1,16 @@
 {
-  "version": "v1.60.0",
-  "updatedAt": "2026-12-21T14:00:00+09:00",
+  "version": "v1.60.1",
+  "updatedAt": "2026-12-21T14:26:00+09:00",
   "history": [
+    {
+      "version": "v1.60.1",
+      "date": "2026-12-21",
+      "title": "タブバーのタブ別テーマカラー・アクティブ塗り潰し（fill）／ピル背景切替対応",
+      "items": [
+        "下部5タブ（鑑賞記録・日記・食事・栄養・睡眠・運動）にタブ別のテーマカラーおよびピル背景（--tab-watch-bg / --tab-diary-bg / --tab-nutrition-bg / --tab-sleep-bg / --tab-exercise-bg）を定義（3-82）",
+        "非アクティブ時は輪郭線（.icon-outline / stroke）、アクティブ時はテーマカラー塗り潰し（.icon-filled / fill）＋ピル背景へ切り替わるSF Symbols準拠の表現へブラッシュアップ（初期表示「日記」・aria-label維持）（3-82）"
+      ]
+    },
     {
       "version": "v1.60.0",
       "date": "2026-12-21",

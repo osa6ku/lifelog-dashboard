@@ -111,13 +111,21 @@ test('3-81 Frontend: 5 icon-only SVG tabs, midnight-crossing avg time, sleep & e
   }
   const svgCount = (navHtml.match(/<svg class="nav-svg"/g) || []).length;
   assert.equal(svgCount, 5);
+  assert.equal((navHtml.match(/class="icon-outline"/g) || []).length, 5, 'All 5 tabs should have outline icon group');
+  assert.equal((navHtml.match(/class="icon-filled"/g) || []).length, 5, 'All 5 tabs should have filled icon group');
   assert.equal(navHtml.includes('<span>日記</span>'), false, 'Tab bar should be icon-only without text labels');
   assert.ok(navHtml.includes('class="nav-btn active" id="nav-diary"'), 'Default active tab must remain diary');
 
-  // 2) Verify CSS 5-column grid and overflow-x: clip
+  // 2) Verify CSS 5-column grid, per-tab theme colors (--tab-*-bg), outline/fill toggle, and overflow-x: clip
   const css = fs.readFileSync(path.join(process.cwd(), 'css/style.css'), 'utf8');
   assert.ok(css.includes('grid-template-columns: repeat(5, 1fr)'), 'bottom-nav should use 5-column grid');
   assert.ok(css.includes('overflow-x: clip'), 'CSS should prefer overflow-x: clip');
+  for (const k of ['watch', 'diary', 'nutrition', 'sleep', 'exercise']) {
+    assert.ok(css.includes(`--tab-${k}:`), `CSS should define --tab-${k}`);
+    assert.ok(css.includes(`--tab-${k}-bg:`), `CSS should define --tab-${k}-bg`);
+    assert.ok(css.includes(`#nav-${k}.active`), `CSS should style #nav-${k}.active`);
+  }
+  assert.ok(css.includes('.nav-btn.active .nav-svg .icon-filled { display: block; }'), 'Active tab should switch to filled icon');
 
   // 3) Test midnight-crossing average time, sleep view, exercise view, and switchTab
   const { ctx, elements } = loadFrontendContext();
