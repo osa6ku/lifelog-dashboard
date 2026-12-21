@@ -103,6 +103,7 @@ export function loadFrontendContext(overrides = {}) {
     'js/watch.js',
     'js/diary.js',
     'js/meals.js',
+    'js/health.js',
     'js/app.js',
   ];
   for (const rel of files) {

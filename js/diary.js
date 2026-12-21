@@ -114,19 +114,28 @@ async function loadDiaryData(forceRenderNut, opts = {}) {
     diaryData = typeof mergeEntriesWithPendingQueue === 'function'
       ? mergeEntriesWithPendingQueue('diary', rawEntries, queue)
       : rawEntries;
-    if (!q && !ym && sort === 'desc' && typeof saveOfflineCache === 'function') {
-      await saveOfflineCache('diary', {
-        entries: rawEntries,
-        yearCounts: data.yearCounts,
-        locationPresets: data.locationPresets,
-        locationHistory: data.locationHistory,
-      });
+    if (!q && !ym && sort === 'desc') {
+      healthDiaryData = diaryData.slice();
+      if (typeof saveOfflineCache === 'function') {
+        await saveOfflineCache('diary', {
+          entries: rawEntries,
+          yearCounts: data.yearCounts,
+          locationPresets: data.locationPresets,
+          locationHistory: data.locationHistory,
+        });
+      }
     }
   }
   updatePeriodUi('diary', ym, q, sort);
   renderDiary();
   if (forceRenderNut || document.getElementById('view-nutrition').style.display !== 'none') {
     renderNutritionView();
+  }
+  if (document.getElementById('view-sleep')?.style?.display !== 'none' && typeof renderSleepView === 'function') {
+    renderSleepView();
+  }
+  if (document.getElementById('view-exercise')?.style?.display !== 'none' && typeof renderExerciseView === 'function') {
+    renderExerciseView();
   }
   if (typeof renderOfflineStatusBar === 'function') await renderOfflineStatusBar();
 }

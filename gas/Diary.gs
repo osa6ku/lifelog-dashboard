@@ -112,14 +112,25 @@ function normalizeSleepWorkoutPayload_(raw) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
 
   const out = {};
+  if (obj.steps !== null && obj.steps !== undefined && obj.steps !== '') {
+    const stepsRaw = Number(obj.steps);
+    if (isFinite(stepsRaw) && stepsRaw >= 0) {
+      out.steps = Math.round(stepsRaw);
+    }
+  }
   if (obj.sleep && typeof obj.sleep === 'object') {
     const minRaw = Number(obj.sleep.minutes);
     const deepRaw = Number(obj.sleep.deepMinutes || 0);
-    if (isFinite(minRaw) && minRaw >= 0 && (minRaw > 0 || (isFinite(deepRaw) && deepRaw > 0))) {
+    const startNorm = normalizeLocationTime_(obj.sleep.start);
+    const endNorm = normalizeLocationTime_(obj.sleep.end);
+    const hasDuration = isFinite(minRaw) && minRaw >= 0 && (minRaw > 0 || (isFinite(deepRaw) && deepRaw > 0));
+    if (hasDuration || startNorm || endNorm) {
       const sleepObj = {
-        minutes: Math.round(minRaw),
+        minutes: isFinite(minRaw) && minRaw >= 0 ? Math.round(minRaw) : 0,
         deepMinutes: isFinite(deepRaw) && deepRaw > 0 ? Math.round(deepRaw) : 0,
       };
+      if (startNorm) sleepObj.start = startNorm;
+      if (endNorm) sleepObj.end = endNorm;
       if (obj.sleep.score !== null && obj.sleep.score !== undefined && obj.sleep.score !== '' && isFinite(Number(obj.sleep.score))) {
         sleepObj.score = Number(obj.sleep.score);
       }
@@ -145,7 +156,7 @@ function normalizeSleepWorkoutPayload_(raw) {
     if (workouts.length > 0) out.workouts = workouts;
   }
 
-  return (out.sleep || out.workouts) ? out : null;
+  return (out.steps !== undefined || out.sleep || out.workouts) ? out : null;
 }
 
 function serializeSleepWorkoutForSheet_(raw) {

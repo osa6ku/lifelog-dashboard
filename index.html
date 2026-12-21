@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.59.0</title>
+  <title>ライフログ・ダッシュボード v1.60.0</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.59.0</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.60.0</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -172,12 +172,74 @@
       <div id="asuken-history-list"></div>
     </details>
   </section>
+
+  <section id="view-sleep" style="display:none;">
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">睡眠サマリー</div>
+        <button type="button" class="btn-sm" onclick="reloadHealthTab('sleep')" aria-label="睡眠データを再読込">🔄</button>
+      </div>
+      <div id="sleep-summary" style="margin-top:10px;"><div class="loading">集計中...</div></div>
+    </div>
+    <div class="count-bar" id="sleep-count">睡眠ログ読み込み中...</div>
+    <div id="sleep-list"></div>
+  </section>
+
+  <section id="view-exercise" style="display:none;">
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">運動・歩数サマリー</div>
+        <button type="button" class="btn-sm" onclick="reloadHealthTab('exercise')" aria-label="運動データを再読込">🔄</button>
+      </div>
+      <div id="exercise-summary" style="margin-top:10px;"><div class="loading">集計中...</div></div>
+    </div>
+    <div class="count-bar" id="exercise-count">運動ログ読み込み中...</div>
+    <div id="exercise-list"></div>
+  </section>
 </main>
 
-<nav class="bottom-nav">
-  <button class="nav-btn" id="nav-watch" onclick="switchTab('watch')"><span>🎬</span><span>鑑賞記録</span></button>
-  <button class="nav-btn active" id="nav-diary" onclick="switchTab('diary')"><span>📓</span><span>日記</span></button>
-  <button class="nav-btn" id="nav-nutrition" onclick="switchTab('nutrition')"><span>🍽️</span><span>食事・栄養</span></button>
+<nav class="bottom-nav" aria-label="メインナビゲーション">
+  <button type="button" class="nav-btn" id="nav-watch" onclick="switchTab('watch')" aria-label="鑑賞記録" title="鑑賞記録">
+    <span class="nav-icon-wrap" aria-hidden="true">
+      <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2.75" y="4.5" width="18.5" height="15" rx="3"/>
+        <path d="M10 9.25l5 2.75-5 2.75V9.25z"/>
+      </svg>
+    </span>
+  </button>
+  <button type="button" class="nav-btn active" id="nav-diary" onclick="switchTab('diary')" aria-label="日記" title="日記">
+    <span class="nav-icon-wrap" aria-hidden="true">
+      <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22V5.5z"/>
+        <path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/>
+        <path d="M9 7.5h6M9 11h4"/>
+      </svg>
+    </span>
+  </button>
+  <button type="button" class="nav-btn" id="nav-nutrition" onclick="switchTab('nutrition')" aria-label="食事・栄養" title="食事・栄養">
+    <span class="nav-icon-wrap" aria-hidden="true">
+      <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3v6a2.5 2.5 0 0 0 5 0V3M8.5 3v18"/>
+        <path d="M17 3v18M17 3c1.8 1.4 2.5 3.4 2.5 6.5V12H17"/>
+      </svg>
+    </span>
+  </button>
+  <button type="button" class="nav-btn" id="nav-sleep" onclick="switchTab('sleep')" aria-label="睡眠" title="睡眠">
+    <span class="nav-icon-wrap" aria-hidden="true">
+      <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.2 14.6A8.5 8.5 0 1 1 9.4 3.8a6.8 6.8 0 0 0 10.8 10.8z"/>
+        <path d="M17 4.5v3M15.5 6h3"/>
+      </svg>
+    </span>
+  </button>
+  <button type="button" class="nav-btn" id="nav-exercise" onclick="switchTab('exercise')" aria-label="運動" title="運動">
+    <span class="nav-icon-wrap" aria-hidden="true">
+      <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="13.5" cy="4.5" r="2"/>
+        <path d="M9.5 10.5l2.5-2 3 1.5 2.5 2.5M12 8.5l-1.5 6 4 2.5 1 4M10.5 14.5l-3.5 5.5"/>
+      </svg>
+    </span>
+  </button>
 </nav>
 
 <div class="modal-backdrop" id="modal-watch" onclick="if(event.target===this) closeModals()">
@@ -535,6 +597,7 @@
   <script src="./js/watch.js"></script>
   <script src="./js/diary.js"></script>
   <script src="./js/meals.js"></script>
+  <script src="./js/health.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

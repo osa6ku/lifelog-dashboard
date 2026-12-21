@@ -355,12 +355,24 @@ function switchTab(tab, opts = {}) {
     if (activeDetailView.type === 'diary') closeDiaryDetailView(false);
     else if (activeDetailView.type === 'watch') closeWatchDetailView(false);
   }
-  document.getElementById('view-watch').style.display = tab === 'watch' ? 'block' : 'none';
-  document.getElementById('view-diary').style.display = tab === 'diary' ? 'block' : 'none';
-  document.getElementById('view-nutrition').style.display = tab === 'nutrition' ? 'block' : 'none';
-  document.getElementById('nav-watch').classList.toggle('active', tab === 'watch');
-  document.getElementById('nav-diary').classList.toggle('active', tab === 'diary');
-  document.getElementById('nav-nutrition').classList.toggle('active', tab === 'nutrition');
+  const views = {
+    watch: document.getElementById('view-watch'),
+    diary: document.getElementById('view-diary'),
+    nutrition: document.getElementById('view-nutrition'),
+    sleep: document.getElementById('view-sleep'),
+    exercise: document.getElementById('view-exercise'),
+  };
+  const navs = {
+    watch: document.getElementById('nav-watch'),
+    diary: document.getElementById('nav-diary'),
+    nutrition: document.getElementById('nav-nutrition'),
+    sleep: document.getElementById('nav-sleep'),
+    exercise: document.getElementById('nav-exercise'),
+  };
+  Object.keys(views).forEach(k => {
+    if (views[k]) views[k].style.display = tab === k ? 'block' : 'none';
+    if (navs[k]) navs[k].classList.toggle('active', tab === k);
+  });
   if (tab === 'watch' && watchData.length === 0) {
     loadWatchData();
   }
@@ -374,6 +386,20 @@ function switchTab(tab, opts = {}) {
       mealData.length === 0 ? loadMealsData(false) : Promise.resolve(),
       diaryData.length === 0 ? loadDiaryData(false) : Promise.resolve(),
     ]).then(() => renderNutritionView());
+  }
+  if (tab === 'sleep') {
+    if (typeof ensureHealthDiaryData === 'function') {
+      ensureHealthDiaryData(false).then(() => {
+        if (typeof renderSleepView === 'function') renderSleepView();
+      });
+    }
+  }
+  if (tab === 'exercise') {
+    if (typeof ensureHealthDiaryData === 'function') {
+      ensureHealthDiaryData(false).then(() => {
+        if (typeof renderExerciseView === 'function') renderExerciseView();
+      });
+    }
   }
 }
 
