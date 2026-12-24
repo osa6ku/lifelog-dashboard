@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.61.4</title>
+  <title>ライフログ・ダッシュボード v1.61.5</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.61.4</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.61.5</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -415,7 +415,7 @@
     </div>
     <div class="field editor-body-field">
       <div class="editor-body-label-row">
-        <label for="d-body">本文 *</label>
+        <label for="d-body">本文</label>
         <button type="button" class="btn-editor-expand" id="btn-expand-d-body" onclick="toggleBodyEditorExpand('diary')" aria-expanded="false" title="本文を画面いっぱいに広げて編集">⤢ 広く書く</button>
       </div>
       <textarea id="d-body" class="editor-body-ta" rows="6" oninput="autoResizeTextarea(this)" placeholder="出来事やメモ..."></textarea>

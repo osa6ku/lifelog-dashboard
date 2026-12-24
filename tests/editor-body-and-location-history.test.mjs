@@ -16,7 +16,7 @@ test('3-70 Watch UI unifies memo label to 本文 across modal, detail, and inlin
     '#w-memo in #modal-watch must use label 本文 and class editor-body-ta'
   );
   assert.ok(
-    /<div class="field editor-body-field">[\s\S]*?<label for="d-body">本文 \*<\/label>[\s\S]*?<textarea id="d-body" class="editor-body-ta"/.test(html),
+    /<div class="field editor-body-field">[\s\S]*?<label for="d-body">本文<\/label>[\s\S]*?<textarea id="d-body" class="editor-body-ta"/.test(html),
     '#d-body in #modal-diary must share class editor-body-ta'
   );
   assert.ok(!html.includes('<label>メモ・感想</label>'), 'old メモ・感想 label must not remain in index.html');

@@ -185,7 +185,7 @@ function renderCrossSearchResults() {
             <span style="font-size:12px;color:var(--muted);font-weight:700;">${esc(d.date)} ${esc(d.title || '')}</span>
             <span style="display:inline-flex;align-items:center;gap:4px;">${badge}<span style="font-size:11px;color:var(--primary);font-weight:700;white-space:nowrap;">開く ›</span></span>
           </div>
-          <div style="font-size:13px;margin-top:4px;white-space:pre-wrap;">${esc(String(d.body || '').slice(0, 140))}</div>
+          ${String(d.body || '').trim() ? `<div style="font-size:13px;margin-top:4px;white-space:pre-wrap;">${esc(String(d.body).trim().slice(0, 140))}</div>` : ''}
         </div>`;
       }).join('');
     }

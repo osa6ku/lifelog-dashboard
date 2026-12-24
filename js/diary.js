@@ -625,6 +625,10 @@ function renderDiaryDetailView(d) {
     mealHtml = `<div class="meal-badge" style="margin-top:10px;">🍽️ ${esc(dayNut.mealType || '食事')}${hasMeal ? ` ・ ${esc(dayNut.calories)} kcal` : ''}</div>${dayNut.nutritionAdvice ? `<div class="card-cast">💡 ${esc(dayNut.nutritionAdvice)}</div>` : ''}`;
   }
   const timeLabel = d.time ? ` ${d.time}` : '';
+  const cleanBody = String(d.body || '').trim();
+  const detailBodyHtml = cleanBody
+    ? `<div class="detail-body">${renderRichText(d.body)}</div>`
+    : '';
   const healthHtml = buildSleepWorkoutDetailHtml(d);
   const navHtml = typeof buildDetailNavControlsHtml === 'function'
     ? buildDetailNavControlsHtml('diary', getVisibleDiaryList(), d)
@@ -639,13 +643,13 @@ function renderDiaryDetailView(d) {
       <div class="card-date">${esc(formatDiaryDateLabel(d.date, d.weekday))}${esc(timeLabel)}</div>
       ${d.title ? `<h2 class="detail-title">${esc(sanitizeDisplayText(d.title))}</h2>` : ''}
       ${locHtml}
-      <div class="detail-body">${d.body ? renderRichText(d.body) : '<span style="color:#9ca3af;">（本文なし）</span>'}</div>
+      ${detailBodyHtml}
       ${healthHtml}
       ${routeBtnHtml}
       ${detailMapHtml}
       ${mediaHtml}
       ${mealHtml}
-      <div class="detail-hint">本文をタップすると編集画面が開きます</div>
+      <div class="detail-hint">${cleanBody ? '本文をタップすると編集画面が開きます' : 'カードをタップすると編集画面が開きます'}</div>
     </article>`;
   if (mappableLocs.length > 0 && typeof renderDetailDiaryMap === 'function') {
     renderDetailDiaryMap(
@@ -961,6 +965,7 @@ function buildDiaryCardHtml(d) {
   }
 
   const cleanTitle = String(d.title || '').trim();
+  const cleanBody = String(d.body || '').trim();
   const rowNum = Number(d.row || 0);
   const isEditing = activeInlineEdit && activeInlineEdit.type === 'diary' && Number(activeInlineEdit.row) === rowNum;
   const inlineLocChipsHtml = isEditing ? buildInlineLocChipsHtml(rowNum) : '';
@@ -992,7 +997,7 @@ function buildDiaryCardHtml(d) {
           <button class="btn-sm" onclick="openDetailFromInline('diary', ${rowNum}, '${esc(d.id)}')">⚙️ 日付・写真などの詳細</button>
         </div>
       </div>`
-    : `<div class="card-summary compact-summary list-snippet">${d.body ? renderRichText(d.body) : '<span style="color:#9ca3af;">タップして編集...</span>'}</div>`;
+    : (cleanBody ? `<div class="card-summary compact-summary list-snippet">${renderRichText(d.body)}</div>` : '');
   const timeLabel = d.time ? ` ${d.time}` : '';
   const healthBadgeHtml = buildSleepWorkoutCompactBadgeHtml(d);
   const badgesRowHtml = (!isEditing && (locBadgesHtml || mealBadgeHtml || photoBadgeHtml || healthBadgeHtml))
@@ -1205,7 +1210,10 @@ async function goToDiaryDate(date) {
 
 async function submitDiary() {
   const body = document.getElementById('d-body').value.trim();
-  if (!body) { alert('本文を入力してください'); return; }
+  const titleVal = document.getElementById('d-title').value;
+  const titleTrimmed = titleVal.trim();
+  const isEdit = Boolean(editingDiary);
+  const targetDiary = editingDiary;
   // 入力欄に残っている未追加の場所テキストも自動追加
   const pendingLoc = document.getElementById('d-loc').value.trim();
   if (pendingLoc) {
@@ -1213,15 +1221,29 @@ async function submitDiary() {
     document.getElementById('d-loc').value = '';
   }
 
+  const files = Array.from(document.getElementById('d-photos').files || []);
+  const hasKeptExistingPhotos = isEdit && targetDiary
+    ? (() => {
+        const origUrls = Array.isArray(targetDiary.imageUrls) ? targetDiary.imageUrls.filter(Boolean) : [];
+        if (origUrls.length > 0) {
+          return origUrls.some(u => !removedPhotoUrls.has(u));
+        }
+        const origIds = Array.isArray(targetDiary.imageIds) ? targetDiary.imageIds.filter(Boolean) : [];
+        return origIds.length > 0;
+      })()
+    : false;
+  const hasLocations = diaryLocations.length > 0;
+  if (!body && !titleTrimmed && files.length === 0 && !hasKeptExistingPhotos && !hasLocations) {
+    alert('本文、タイトル、写真、場所のいずれかを入力してください');
+    return;
+  }
+
   const btn = document.getElementById('btn-save-diary');
-  const isEdit = Boolean(editingDiary);
-  const targetDiary = editingDiary;
   const origLabel = isEdit ? '変更を保存する' : '日記を保存する';
   btn.disabled = true; btn.textContent = '準備中...';
 
   let photos = [];
   try {
-    const files = Array.from(document.getElementById('d-photos').files || []);
     const skippedFiles = [];
     for (const f of files) {
       try {
@@ -1245,10 +1267,14 @@ async function submitDiary() {
     btn.textContent = origLabel;
   }
 
+  if (!body && !titleTrimmed && photos.length === 0 && !hasKeptExistingPhotos && !hasLocations) {
+    alert('本文、タイトル、写真、場所のいずれかを入力してください');
+    return;
+  }
+
   const dateVal = document.getElementById('d-date').value;
   const timeEl = document.getElementById('d-time');
   const timeVal = timeEl ? String(timeEl.value || '').trim() : '';
-  const titleVal = document.getElementById('d-title').value;
   const locsCopy = diaryLocations.map(l => {
     const o = { name: l.name, lat: l.lat, lng: l.lng };
     if (l.time) o.time = l.time;
