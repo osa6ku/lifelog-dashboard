@@ -91,6 +91,12 @@ function doPost(e) {
     if (action === 'applyWikiCandidate') return jsonResponse_(applyWatchWikiCandidate(p));
     if (action === 'addDiary') return jsonResponse_(addDiaryEntry(p));
     if (action === 'updateDiary') return jsonResponse_(updateDiaryEntry(p));
+    if (action === 'checkin') {
+      const checkinPayload = (body.payload && typeof body.payload === 'object')
+        ? Object.assign({}, body, body.payload)
+        : body;
+      return jsonResponse_(handleCheckinAction(checkinPayload));
+    }
     if (action === 'uploadDiaryPhoto') return jsonResponse_(uploadDiaryPhotoAction(p));
     if (action === 'syncDiaryDoc') return jsonResponse_(syncDiaryDocAction(p));
     if (action === 'deleteDiary') return jsonResponse_(deleteDiaryEntry(p));

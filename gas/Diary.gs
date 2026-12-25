@@ -378,6 +378,10 @@ function normalizeLocationsPayload_(locText, locationsArr) {
       const time = normalizeLocationTime_(x && x.time);
       const out = { name, lat, lng };
       if (time) out.time = time;
+      if (x && x.source) out.source = String(x.source);
+      if (x && x.checkinId) out.checkinId = String(x.checkinId);
+      if (x && x.timestamp) out.timestamp = String(x.timestamp);
+      if (x && x.receivedAt) out.receivedAt = String(x.receivedAt);
       return out;
     }).filter(x => x.name);
   }
@@ -1511,6 +1515,362 @@ function batchUpdateDiaryLocations(payload) {
     count++;
   });
   return { ok: true, updated: count };
+}
+
+// ============================================================================
+// 3-88: 時計からのクイック・チェックイン受け口（GAS）
+// ============================================================================
+
+const CHECKIN_UUID_V4_RE_ = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CHECKIN_ISO_TS_RE_ = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
+
+function formatEpochMsToJstIso_(ms) {
+  const jst = new Date(ms + 9 * 3600 * 1000);
+  const yyyy = String(jst.getUTCFullYear()).padStart(4, '0');
+  const mo = String(jst.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(jst.getUTCDate()).padStart(2, '0');
+  const hh = String(jst.getUTCHours()).padStart(2, '0');
+  const mi = String(jst.getUTCMinutes()).padStart(2, '0');
+  const ss = String(jst.getUTCSeconds()).padStart(2, '0');
+  return `${yyyy}-${mo}-${dd}T${hh}:${mi}:${ss}+09:00`;
+}
+
+function parseCheckinTimestamp_(rawTs) {
+  if (typeof rawTs !== 'string') return null;
+  const s = rawTs.trim();
+  const m = s.match(CHECKIN_ISO_TS_RE_);
+  if (!m) return null;
+  const yyyy = Number(m[1]);
+  const mo = Number(m[2]);
+  const dd = Number(m[3]);
+  const hh = Number(m[4]);
+  const mi = Number(m[5]);
+  const ss = Number(m[6]);
+  const tzStr = m[8];
+  if (yyyy < 2000 || yyyy > 2100 || mo < 1 || mo > 12 || dd < 1 || dd > 31) return null;
+  if (hh > 23 || mi > 59 || ss > 59) return null;
+
+  const cal = new Date(Date.UTC(yyyy, mo - 1, dd));
+  if (cal.getUTCFullYear() !== yyyy || cal.getUTCMonth() !== mo - 1 || cal.getUTCDate() !== dd) {
+    return null;
+  }
+
+  let offsetMin = 0;
+  if (tzStr !== 'Z') {
+    const sign = tzStr[0] === '-' ? -1 : 1;
+    const tzH = Number(tzStr.slice(1, 3));
+    const tzM = Number(tzStr.slice(4, 6));
+    if (tzH > 14 || tzM > 59) return null;
+    offsetMin = sign * (tzH * 60 + tzM);
+    if (Math.abs(offsetMin) > 14 * 60) return null;
+  }
+
+  const epochMs = Date.UTC(yyyy, mo - 1, dd, hh, mi, ss) - offsetMin * 60 * 1000;
+  if (!isFinite(epochMs)) return null;
+
+  const jst = new Date(epochMs + 9 * 3600 * 1000);
+  const jY = String(jst.getUTCFullYear()).padStart(4, '0');
+  const jMo = String(jst.getUTCMonth() + 1).padStart(2, '0');
+  const jD = String(jst.getUTCDate()).padStart(2, '0');
+  const jH = jst.getUTCHours();
+  const jMi = jst.getUTCMinutes();
+  const jS = jst.getUTCSeconds();
+
+  return {
+    epochMs,
+    entryDate: `${jY}-${jMo}-${jD}`,
+    chipTime: `${String(jH).padStart(2, '0')}:${String(jMi).padStart(2, '0')}`,
+    minuteOfDay: jH * 60 + jMi,
+    isoJst: `${jY}-${jMo}-${jD}T${String(jH).padStart(2, '0')}:${String(jMi).padStart(2, '0')}:${String(jS).padStart(2, '0')}+09:00`,
+  };
+}
+
+function isCheckinAuthorized_(payload) {
+  let expected = '';
+  try {
+    if (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties) {
+      expected = String(PropertiesService.getScriptProperties().getProperty('CHECKIN_TOKEN') || '').trim();
+    }
+  } catch (_) {
+    expected = '';
+  }
+  if (!expected) return true;
+  const supplied = String((payload && payload.token) || '').trim();
+  return Boolean(supplied) && supplied === expected;
+}
+
+function validateCheckinPayload_(payload) {
+  const p = payload || {};
+  const id = typeof p.id === 'string' ? p.id.trim() : '';
+  if (!id || !CHECKIN_UUID_V4_RE_.test(id)) {
+    return { ok: false, status: 400, error: 'Invalid or missing id (UUID v4 required)' };
+  }
+
+  const tag = typeof p.tag === 'string' ? p.tag.trim() : '';
+  if (!tag || tag.length > 50) {
+    return { ok: false, status: 400, error: 'Invalid or missing tag' };
+  }
+
+  const parsedTs = parseCheckinTimestamp_(p.timestamp);
+  if (!parsedTs) {
+    return { ok: false, status: 400, error: 'Invalid or missing timestamp (ISO8601 with timezone required)' };
+  }
+
+  const rawLat = p.lat;
+  const rawLon = p.lon;
+  if (
+    rawLat === null || rawLat === undefined || rawLat === '' || typeof rawLat === 'boolean' ||
+    rawLon === null || rawLon === undefined || rawLon === '' || typeof rawLon === 'boolean'
+  ) {
+    return { ok: false, status: 400, error: 'Invalid or missing lat/lon' };
+  }
+  const lat = Number(rawLat);
+  const lon = Number(rawLon);
+  if (!isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return { ok: false, status: 400, error: 'lat/lon out of range' };
+  }
+  if (lat === 0 && lon === 0) {
+    return { ok: false, status: 400, error: 'lat/lon (0, 0) is rejected' };
+  }
+
+  return {
+    ok: true,
+    id: id.toLowerCase(),
+    tag,
+    lat,
+    lon,
+    entryDate: parsedTs.entryDate,
+    chipTime: parsedTs.chipTime,
+    minuteOfDay: parsedTs.minuteOfDay,
+    isoJst: parsedTs.isoJst,
+    epochMs: parsedTs.epochMs,
+  };
+}
+
+function timeToMinutes_(hhmm) {
+  const norm = normalizeLocationTime_(hhmm);
+  if (!norm) return -1;
+  const parts = norm.split(':');
+  return Number(parts[0]) * 60 + Number(parts[1]);
+}
+
+function mergeCheckinLocation_(existingLocs, newChip) {
+  const list = (existingLocs || []).map(c => Object.assign({}, c));
+  const newMin = timeToMinutes_(newChip.time);
+  const windowMin = typeof CHECKIN_DEDUP_WINDOW_MINUTES !== 'undefined' ? CHECKIN_DEDUP_WINDOW_MINUTES : 10;
+
+  let merged = false;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (String(c.name || '').trim() !== newChip.name) continue;
+    const exMin = timeToMinutes_(c.time);
+    if (exMin < 0 || newMin < 0) continue;
+    if (Math.abs(exMin - newMin) <= windowMin) {
+      // 重複タップ：先の時刻を残し、不足する座標・メタ情報のみ補完
+      if (newMin < exMin) {
+        c.time = newChip.time;
+        if (newChip.timestamp) c.timestamp = newChip.timestamp;
+      }
+      if (c.lat === null || c.lat === undefined) c.lat = newChip.lat;
+      if (c.lng === null || c.lng === undefined) c.lng = newChip.lng;
+      if (!c.receivedAt && newChip.receivedAt) c.receivedAt = newChip.receivedAt;
+      merged = true;
+      break;
+    }
+  }
+  if (!merged) {
+    list.push(Object.assign({}, newChip));
+  }
+
+  return list
+    .map((item, idx) => ({ item, idx, min: timeToMinutes_(item.time) }))
+    .sort((a, b) => {
+      const ka = a.min >= 0 ? a.min : 9999;
+      const kb = b.min >= 0 ? b.min : 9999;
+      if (ka !== kb) return ka - kb;
+      return a.idx - b.idx;
+    })
+    .map(x => x.item);
+}
+
+function getOrCreateCheckinTxSheet_(ss) {
+  let sheet = ss.getSheetByName(CHECKIN_TX_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(CHECKIN_TX_SHEET_NAME);
+    sheet.getRange(1, 1, 1, CHECKIN_TX_HEADERS.length).setValues([CHECKIN_TX_HEADERS]);
+  } else if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, CHECKIN_TX_HEADERS.length).setValues([CHECKIN_TX_HEADERS]);
+  }
+  return sheet;
+}
+
+function findCheckinTxById_(txSheet, idLower) {
+  const lastRow = txSheet.getLastRow();
+  if (lastRow < 2) return null;
+  const values = txSheet.getRange(2, 1, lastRow - 1, 4).getValues();
+  for (let i = values.length - 1; i >= 0; i--) {
+    const r = values[i];
+    if (String(r[0] || '').trim().toLowerCase() === idLower) {
+      return {
+        row: i + 2,
+        id: String(r[0] || '').trim().toLowerCase(),
+        receivedAt: String(r[1] || '').trim(),
+        dateKey: formatDateVal_(r[2]),
+        status: String(r[3] || '').trim(),
+      };
+    }
+  }
+  return null;
+}
+
+function purgeOldCheckinTx_(txSheet, nowMs) {
+  const lastRow = txSheet.getLastRow();
+  const dataCount = lastRow - 1;
+  if (dataCount <= CHECKIN_TX_PURGE_THRESHOLD) return 0;
+  const cutoffMs = nowMs - CHECKIN_TX_RETENTION_DAYS * 24 * 3600 * 1000;
+  const values = txSheet.getRange(2, 1, dataCount, 2).getValues();
+  let deleteCount = 0;
+  for (let i = 0; i < values.length; i++) {
+    const rec = values[i][1];
+    const ms = rec instanceof Date ? rec.getTime() : Date.parse(String(rec || ''));
+    if (isFinite(ms) && ms < cutoffMs) {
+      deleteCount++;
+    } else {
+      break;
+    }
+  }
+  if (deleteCount > 0 && typeof txSheet.deleteRows === 'function') {
+    txSheet.deleteRows(2, deleteCount);
+  }
+  return deleteCount;
+}
+
+function findDiaryRowByDate_(sheet, dateStr) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  const dates = sheet.getRange(2, 2, lastRow - 1, 1).getValues();
+  for (let i = dates.length - 1; i >= 0; i--) {
+    if (formatDateVal_(dates[i][0]) === dateStr) {
+      return i + 2;
+    }
+  }
+  return 0;
+}
+
+function handleCheckinAction(payload) {
+  if (!isCheckinAuthorized_(payload)) {
+    return { ok: false, status: 401, error: 'unauthorized' };
+  }
+
+  const valid = validateCheckinPayload_(payload);
+  if (!valid.ok) {
+    return valid;
+  }
+
+  const lock = (typeof LockService !== 'undefined' && LockService.getScriptLock)
+    ? LockService.getScriptLock()
+    : null;
+  if (lock && !lock.tryLock(10000)) {
+    return { ok: false, status: 503, error: 'Lock timeout, please retry' };
+  }
+
+  try {
+    const ss = SpreadsheetApp.openById(DIARY_SS_ID);
+    const txSheet = getOrCreateCheckinTxSheet_(ss);
+    const existingTx = findCheckinTxById_(txSheet, valid.id);
+    if (existingTx) {
+      return {
+        ok: true,
+        duplicate: true,
+        entryDate: existingTx.dateKey || valid.entryDate,
+      };
+    }
+
+    const diarySheet = ss.getSheetByName(DIARY_SHEET_NAME);
+    if (!diarySheet) {
+      throw new Error(`Sheet not found: ${DIARY_SHEET_NAME}`);
+    }
+
+    const nowMs = Date.now();
+    const receivedAtIso = formatEpochMsToJstIso_(nowMs);
+    const newChip = {
+      name: valid.tag,
+      lat: valid.lat,
+      lng: valid.lon,
+      time: valid.chipTime,
+      source: 'checkin',
+      checkinId: valid.id,
+      timestamp: valid.isoJst,
+      receivedAt: receivedAtIso,
+    };
+
+    const cols = getDiaryNutritionCols_(diarySheet, true);
+    const updatedAtCol = cols.updatedAtCol || ensureDiaryUpdatedAtCol_(diarySheet);
+    const targetRow = findDiaryRowByDate_(diarySheet, valid.entryDate);
+    const updatedAtStr = nowDiaryJstTimestamp_();
+
+    if (targetRow >= 2) {
+      // 既存エントリ追記：位置情報と更新日時のみ更新し、本文・写真・食事/栄養・睡眠運動は一切触れない
+      const locText = String(diarySheet.getRange(targetRow, 7).getValue() || '');
+      const locJsonRaw = cols.locJsonCol ? diarySheet.getRange(targetRow, cols.locJsonCol).getValue() : '';
+      const existingLocs = parseDiaryLocations_(locText, locJsonRaw);
+      const mergedLocs = mergeCheckinLocation_(existingLocs, newChip);
+
+      diarySheet.getRange(targetRow, 7).setValue(mergedLocs.map(l => l.name).join('\n'));
+      if (cols.locJsonCol) {
+        diarySheet.getRange(targetRow, cols.locJsonCol).setValue(JSON.stringify(mergedLocs));
+      }
+      if (updatedAtCol > 0) {
+        setPlainTextFormatSafe_(diarySheet, targetRow, updatedAtCol);
+        diarySheet.getRange(targetRow, updatedAtCol).setValue(updatedAtStr);
+      }
+    } else {
+      // 当日エントリ未作成：位置チップのみの新規エントリを作成（3-87 の本文なし表示ルール準拠）
+      const lastRow = diarySheet.getLastRow();
+      const nextId = lastRow >= 2 ? Number(diarySheet.getRange(lastRow, 1).getValue() || lastRow - 1) + 1 : 1;
+      const year = valid.entryDate.slice(0, 4);
+      const docId = YEAR_DOC_IDS[year] || '';
+      const docUrl = docId ? `https://docs.google.com/document/d/${docId}/edit` : '';
+      const imageTimestampsCol = cols.imageTimestampsCol || ensureDiaryImageTimestampsCol_(diarySheet);
+      const sleepWorkoutCol = cols.sleepWorkoutCol || ensureDiarySleepWorkoutCol_(diarySheet);
+      const width = Math.max(cols.totalCols, updatedAtCol, imageTimestampsCol, sleepWorkoutCol);
+      const rowArr = new Array(width).fill('');
+      rowArr[0] = nextId;
+      rowArr[1] = valid.entryDate;
+      rowArr[2] = getWeekdayJa_(valid.entryDate);
+      rowArr[3] = valid.chipTime;
+      rowArr[4] = '';
+      rowArr[5] = '';
+      rowArr[6] = valid.tag;
+      rowArr[7] = 0;
+      rowArr[8] = '';
+      rowArr[9] = '';
+      rowArr[10] = '';
+      rowArr[11] = docUrl;
+      rowArr[12] = 'checkin';
+      if (cols.locJsonCol) rowArr[cols.locJsonCol - 1] = JSON.stringify([newChip]);
+      if (updatedAtCol > 0) rowArr[updatedAtCol - 1] = updatedAtStr;
+
+      const insertedRow = lastRow + 1;
+      setPlainTextFormatSafe_(diarySheet, insertedRow, 4);
+      if (updatedAtCol > 0) setPlainTextFormatSafe_(diarySheet, insertedRow, updatedAtCol);
+      diarySheet.getRange(insertedRow, 1, 1, rowArr.length).setValues([rowArr]);
+    }
+
+    const yearKey = valid.entryDate.slice(0, 4);
+    if (YEAR_DOC_IDS[yearKey]) markDocYearDirty_(yearKey);
+
+    txSheet.appendRow([valid.id, receivedAtIso, valid.entryDate, 'ok']);
+    purgeOldCheckinTx_(txSheet, nowMs);
+
+    return {
+      ok: true,
+      duplicate: false,
+      entryDate: valid.entryDate,
+    };
+  } finally {
+    if (lock) lock.releaseLock();
+  }
 }
 
 // ============================================================================
