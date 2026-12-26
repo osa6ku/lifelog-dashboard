@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" type="image/png" href="./icon-192.png">
-  <title>ライフログ・ダッシュボード v1.61.6</title>
+  <title>ライフログ・ダッシュボード v1.61.7</title>
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./vendor/leaflet/leaflet.css">
 </head>
@@ -18,7 +18,7 @@
   <div class="header-top">
     <h1 class="app-title">📚 ライフログ・ダッシュボード</h1>
     <div class="header-right">
-      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.61.6</button>
+      <button type="button" class="ver-badge" id="app-version" onclick="openReleaseNotesModal()" title="変更履歴（リリースノート）を表示">📋 v1.61.7</button>
       <button class="btn-sm" id="btn-check-update" onclick="manualCheckUpdate()" title="最新バージョン確認・更新">🔄 更新</button>
     </div>
   </div>
@@ -431,6 +431,22 @@
     <div class="diary-fixed-action-inner">
       <button type="button" class="btn-sm diary-fixed-cancel" onclick="closeModals()">キャンセル</button>
       <button type="button" class="btn-big btn-diary diary-fixed-save" id="btn-save-diary" onclick="submitDiary()">日記を保存する</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-rename-other-loc" style="z-index:76;" onclick="if(event.target===this) closeRenameOtherLocationModal()">
+  <div class="modal" style="max-height:78vh;display:flex;flex-direction:column;">
+    <div class="modal-title"><span>✏️ 「その他」の場所名を差し替え</span><button type="button" class="btn-sm" onclick="closeRenameOtherLocationModal()">✕</button></div>
+    <div id="rename-other-loc-meta" class="loc-status" style="margin-bottom:10px;"></div>
+    <div class="field" style="margin-bottom:8px;">
+      <label for="rename-other-loc-input">新しい場所名（プリセット・履歴から選択または自由入力）</label>
+      <input id="rename-other-loc-input" type="text" placeholder="場所名を入力..." oninput="renderRenameOtherLocationCandidates()" onkeydown="if(isPlainEnterKey(event,this)){event.preventDefault();confirmRenameOtherLocation();}">
+    </div>
+    <div id="rename-other-loc-candidates" class="rename-other-candidates"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button type="button" class="btn-sm" style="min-height:44px;padding:0 14px;" onclick="closeRenameOtherLocationModal()">キャンセル</button>
+      <button type="button" class="btn-big btn-diary" style="flex:1;" id="btn-rename-other-loc-confirm" onclick="confirmRenameOtherLocation()">名称を差し替える</button>
     </div>
   </div>
 </div>

@@ -197,9 +197,12 @@ function buildInlineLocChipsHtml(rowNum) {
     const osmBtn = hasCoord
       ? ''
       : `<button type="button" onclick="openOsmRegisterFromEditChip('inline', ${idx}, ${r})" title="この地点をOSMに登録・座標を設定">🌍</button><button type="button" onclick="searchInlineCoordsForChip(${r}, ${idx})" title="この場所の座標を検索して設定">🔍</button>`;
+    const renameOtherBtn = String(l.name || '').trim() === 'その他'
+      ? `<button type="button" class="loc-rename-other-btn" onclick="event.stopPropagation(); openRenameOtherLocationModal('inline', ${idx}, ${r})" title="「その他」の場所名を差し替え">✏️</button>`
+      : '';
     const leftBtn = (len > 1 && idx > 0) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, -1)" title="前へ">◀</button>` : '';
     const rightBtn = (len > 1 && idx < len - 1) ? `<button type="button" class="inline-loc-move-btn" onclick="moveInlineDiaryLocation(${r}, ${idx}, 1)" title="後ろへ">▶</button>` : '';
-    return `<span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}"${coordTag}>${hasCoord ? '📍' : '🏷️'} ${esc(l.name)}${timeCtrl}${osmBtn}${leftBtn}${rightBtn}<button type="button" onclick="removeInlineDiaryLocation(${r}, ${idx})" title="削除">×</button></span>`;
+    return `<span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}"${coordTag}>${hasCoord ? '📍' : '🏷️'} ${esc(l.name)}${renameOtherBtn}${timeCtrl}${osmBtn}${leftBtn}${rightBtn}<button type="button" onclick="removeInlineDiaryLocation(${r}, ${idx})" title="削除">×</button></span>`;
   }).join('');
 }
 
@@ -909,9 +912,13 @@ function renderLocationChips() {
         const coordTag = hasCoord
           ? `<span style="font-size:10px;opacity:0.75;">(${loc.lat.toFixed(4)},${loc.lng.toFixed(4)})</span>`
           : `<button type="button" onclick="openOsmRegisterFromEditChip('modal', ${idx})" title="この地点をOSMに登録・座標を設定">🌍</button><button type="button" onclick="searchCoordsForChip(${idx})" title="この場所の座標を検索して設定">🔍</button>`;
+        const renameOtherBtn = String(loc.name || '').trim() === 'その他'
+          ? `<button type="button" class="loc-rename-other-btn" onclick="openRenameOtherLocationModal('modal', ${idx})" title="「その他」の場所名を差し替え">✏️</button>`
+          : '';
         return `
         <span class="loc-chip${hasCoord ? '' : ' loc-no-coord'}">
           <span>${hasCoord ? '📍' : '🏷️'} ${esc(loc.name)}</span>
+          ${renameOtherBtn}
           ${timeCtrl}
           ${coordTag}
           ${idx > 0 ? `<button type="button" onclick="moveDiaryLocation(${idx}, -1)" title="前へ">↑</button>` : ''}
@@ -922,6 +929,120 @@ function renderLocationChips() {
     }
   }
   if (typeof syncModalTimelineDraftUi === 'function') syncModalTimelineDraftUi();
+}
+
+let renameOtherLocState = null;
+
+function buildRenameOtherLocationCandidates(query) {
+  const q = String(query || '').trim().toLowerCase();
+  const seen = new Set();
+  const out = [];
+  const pushItem = (name, sourceLabel) => {
+    const clean = String(name || '').trim();
+    if (!clean || clean === 'その他') return;
+    if (seen.has(clean)) return;
+    if (q && !clean.toLowerCase().includes(q)) return;
+    seen.add(clean);
+    out.push({ name: clean, sourceLabel });
+  };
+  (Array.isArray(serverLocationPresets) ? serverLocationPresets : []).forEach(p => {
+    if (p && p.name) pushItem(p.name, '定番');
+  });
+  (typeof getSavedLocHistory === 'function' ? getSavedLocHistory() : []).forEach(h => {
+    if (h && h.name) pushItem(h.name, '履歴');
+  });
+  (Array.isArray(serverLocationHistory) ? serverLocationHistory : []).forEach(h => {
+    if (h && h.name) pushItem(h.name, '過去日記');
+  });
+  return out.slice(0, 30);
+}
+
+function renderRenameOtherLocationCandidates() {
+  const box = document.getElementById('rename-other-loc-candidates');
+  if (!box) return;
+  const input = document.getElementById('rename-other-loc-input');
+  const q = input ? input.value : '';
+  const items = buildRenameOtherLocationCandidates(q);
+  if (items.length === 0) {
+    box.innerHTML = '<div class="loc-status" style="padding:6px 2px;">一致する候補がありません（このまま自由入力で確定できます）</div>';
+    return;
+  }
+  box.innerHTML = items.map(it => `
+    <button type="button" class="rename-other-cand-btn" data-name="${esc(it.name)}" onclick="selectRenameOtherLocationCandidate(this.dataset.name)">
+      <span>📍 ${esc(it.name)}</span>
+      <span class="rename-other-cand-tag">${esc(it.sourceLabel)}</span>
+    </button>`).join('');
+}
+
+function openRenameOtherLocationModal(mode, idx, rowNum) {
+  const list = mode === 'inline' ? inlineDiaryLocations : diaryLocations;
+  const target = list[Number(idx)];
+  if (!target || String(target.name || '').trim() !== 'その他') return;
+  const chipId = ensureLocationChipId(target);
+  renameOtherLocState = {
+    mode,
+    idx: Number(idx),
+    rowNum: rowNum !== undefined && rowNum !== null ? Number(rowNum) : null,
+    chipId,
+  };
+  const metaEl = document.getElementById('rename-other-loc-meta');
+  if (metaEl) {
+    const coordStr = (target.lat !== null && target.lng !== null)
+      ? `座標 (${Number(target.lat).toFixed(4)}, ${Number(target.lng).toFixed(4)})`
+      : '座標なし';
+    const timeStr = normalizeLocationTimeStr(target.time);
+    metaEl.textContent = `${coordStr}${timeStr ? ` ・ 時刻 ${timeStr}` : ''} を維持して名称のみ差し替えます`;
+  }
+  const input = document.getElementById('rename-other-loc-input');
+  if (input) input.value = '';
+  renderRenameOtherLocationCandidates();
+  const modal = document.getElementById('modal-rename-other-loc');
+  if (modal) modal.classList.add('open');
+  if (input && typeof input.focus === 'function') input.focus();
+}
+
+function closeRenameOtherLocationModal() {
+  renameOtherLocState = null;
+  const modal = document.getElementById('modal-rename-other-loc');
+  if (modal) modal.classList.remove('open');
+}
+
+function selectRenameOtherLocationCandidate(name) {
+  const input = document.getElementById('rename-other-loc-input');
+  if (input) input.value = String(name || '').trim();
+  confirmRenameOtherLocation();
+}
+
+function confirmRenameOtherLocation() {
+  if (!renameOtherLocState) return false;
+  const input = document.getElementById('rename-other-loc-input');
+  const newName = String((input && input.value) || '').trim();
+  if (!newName) {
+    if (typeof alert === 'function') alert('差し替える場所名を入力してください');
+    return false;
+  }
+  const { mode, idx, rowNum, chipId } = renameOtherLocState;
+  const list = mode === 'inline' ? inlineDiaryLocations : diaryLocations;
+  let targetIdx = chipId ? list.findIndex(x => x && x._chipId === chipId) : -1;
+  if (targetIdx < 0) targetIdx = idx;
+  const target = list[targetIdx];
+  if (!target || String(target.name || '').trim() !== 'その他') {
+    closeRenameOtherLocationModal();
+    return false;
+  }
+  // 3-89: 座標(lat/lng)および時刻(time)を維持し、名称(name)のみを差し替え
+  target.name = newName;
+  if (typeof saveLocationToHistory === 'function') {
+    saveLocationToHistory([{ name: newName, lat: target.lat, lng: target.lng }]);
+  }
+  if (mode === 'inline') {
+    renderInlineDiaryLocChips(rowNum);
+  } else {
+    renderLocationChips();
+    if (typeof scheduleDiaryAutoDraftSave === 'function') scheduleDiaryAutoDraftSave();
+  }
+  closeRenameOtherLocationModal();
+  return true;
 }
 
 function updateDiaryLocationTime(idx, newTime) {

@@ -40,6 +40,9 @@ function doGet(e) {
         const presets = getLocationPresets();
         return jsonResponse_({ ok: true, count: presets.length, presets });
       }
+      if (api === 'nearbyPlaces') {
+        return jsonResponse_(queryNearbyPlaces_(params));
+      }
       if (api === 'meals') {
         const entries = getMealEntries();
         return jsonResponse_({ ok: true, count: entries.length, entries });

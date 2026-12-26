@@ -1585,6 +1585,112 @@ function parseCheckinTimestamp_(rawTs) {
   };
 }
 
+function haversineMetersSafe_(lat1, lon1, lat2, lon2) {
+  if (typeof haversineMeters_ === 'function') {
+    return haversineMeters_(lat1, lon1, lat2, lon2);
+  }
+  const R = 6371000;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function queryNearbyPlaces_(params) {
+  const p = params || {};
+  // 3-89: タスク3-88と同様に CHECKIN_TOKEN 認証（設定時は必須・不一致/未指定は 401）
+  if (!isCheckinAuthorized_(p)) {
+    return { ok: false, status: 401, error: 'Unauthorized' };
+  }
+
+  const rawLat = p.lat;
+  const rawLon = p.lon !== undefined ? p.lon : p.lng;
+  if (
+    rawLat === null || rawLat === undefined || rawLat === '' || typeof rawLat === 'boolean' ||
+    rawLon === null || rawLon === undefined || rawLon === '' || typeof rawLon === 'boolean'
+  ) {
+    return { ok: false, status: 400, error: 'Invalid or missing lat/lon' };
+  }
+  const lat = Number(rawLat);
+  const lon = Number(rawLon);
+  if (!isFinite(lat) || !isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return { ok: false, status: 400, error: 'lat/lon out of range' };
+  }
+  if (lat === 0 && lon === 0) {
+    return { ok: false, status: 400, error: 'lat/lon (0, 0) is rejected' };
+  }
+
+  const radiusM = 300;
+  const limit = 5;
+  const rawCandidates = [];
+
+  // 1) 場所プリセットシート
+  try {
+    const presets = getLocationPresets() || [];
+    presets.forEach(item => {
+      const name = String((item && item.name) || '').trim();
+      if (!name || name === 'その他') return;
+      if (!isFiniteCoord_(item.lat) || !isFiniteCoord_(item.lng)) return;
+      const cLat = Number(item.lat);
+      const cLon = Number(item.lng);
+      if (cLat === 0 && cLon === 0) return;
+      const dist = haversineMetersSafe_(lat, lon, cLat, cLon);
+      if (dist <= radiusM) {
+        rawCandidates.push({ name, lat: cLat, lon: cLon, distance: dist });
+      }
+    });
+  } catch (_) { /* ignore preset read error */ }
+
+  // 2) 過去の日記DB（位置情報JSON・座標あり）
+  try {
+    const diaries = getDiaryEntries(0) || [];
+    diaries.forEach(d => {
+      const locs = Array.isArray(d && d.locations) ? d.locations : [];
+      locs.forEach(l => {
+        const name = String((l && l.name) || '').trim();
+        if (!name || name === 'その他') return;
+        if (!isFiniteCoord_(l.lat) || !isFiniteCoord_(l.lng)) return;
+        const cLat = Number(l.lat);
+        const cLon = Number(l.lng);
+        if (cLat === 0 && cLon === 0) return;
+        const dist = haversineMetersSafe_(lat, lon, cLat, cLon);
+        if (dist <= radiusM) {
+          rawCandidates.push({ name, lat: cLat, lon: cLon, distance: dist });
+        }
+      });
+    });
+  } catch (_) { /* ignore diary read error */ }
+
+  // 距離昇順でソートし、同名かつ近接座標（300m以内）のみ最も近い1件へ統合
+  rawCandidates.sort((a, b) => a.distance - b.distance);
+  const deduped = [];
+  for (let i = 0; i < rawCandidates.length; i++) {
+    const c = rawCandidates[i];
+    const isDup = deduped.some(e =>
+      e.name === c.name && haversineMetersSafe_(e.lat, e.lon, c.lat, c.lon) <= radiusM
+    );
+    if (isDup) continue;
+    deduped.push({
+      name: c.name,
+      lat: c.lat,
+      lon: c.lon,
+      distance_m: Math.round(c.distance),
+    });
+    if (deduped.length >= limit) break;
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    count: deduped.length,
+    radius_m: radiusM,
+    places: deduped,
+  };
+}
+
 function isCheckinAuthorized_(payload) {
   let expected = '';
   try {
