@@ -101,20 +101,59 @@ function clearPendingChipSearchTarget(mode, rowNum) {
   }
 }
 
-function resolveTargetChipIndexForUpgrade(list, { chipId, originalName, newName } = {}) {
+function normalizeLocationMatchKey(str) {
+  return String(str || '').trim().replace(/[\s\u3000]+/g, '').toLowerCase();
+}
+
+function isAddressLikeLocationName(str) {
+  const s = String(str || '').trim();
+  if (!s) return false;
+  if (/[都道府県市区町村].*([0-9０-９]+[-－ー丁目番地号]|[丁目番地号])/.test(s)) return true;
+  if (/^[〒]?\d{3}-?\d{4}/.test(s)) return true;
+  return false;
+}
+
+function resolveTargetChipIndexForUpgrade(list, { chipId, originalName, newName, lat, lng, searchQuery } = {}) {
   if (!Array.isArray(list) || list.length === 0) return -1;
   // 1. 呼び出し元チップの一意識別子（_chipId）で特定（非同期完了までの並び替えによる誤上書きを防止）
   if (chipId) {
     const byId = list.findIndex(l => l && l._chipId === chipId);
     if (byId >= 0) return byId;
   }
-  // 2. 場所入力欄からの同名新規登録等：最も新しい（直近の）同名座標なしチップ1件のみを統合対象とする
-  const orig = String(originalName || '').trim();
-  const next = String(newName || '').trim();
+  // 2. 場所入力欄からの同名・空白揺れ・部分一致の新規登録等：最も新しい座標なしチップ1件を統合対象とする（3-80 / 3-90）
+  const origKey = normalizeLocationMatchKey(originalName);
+  const nextKey = normalizeLocationMatchKey(newName);
+  const queryKey = normalizeLocationMatchKey(searchQuery);
+  const nameKeys = [origKey, nextKey, queryKey].filter(Boolean);
   for (let i = list.length - 1; i >= 0; i--) {
     const l = list[i];
     if (!l || hasValidCoords(l)) continue;
-    if ((orig && l.name === orig) || (next && l.name === next)) {
+    const itemKey = normalizeLocationMatchKey(l.name);
+    if (!itemKey) continue;
+    if (nameKeys.some(k => k === itemKey || (k.length >= 4 && itemKey.length >= 4 && (itemKey.includes(k) || k.includes(itemKey))))) {
+      return i;
+    }
+  }
+  // 3. 同一・近接座標（150m以内）の既存チップを統合（直前チップ／住所チップ／名称類似チップに限定し3-78非連続再訪を保護）（3-90）
+  const hasNewCoord = Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat !== null && lng !== null && lat !== '' && lng !== '';
+  if (hasNewCoord && typeof calcDistanceMeters === 'function') {
+    const targetLat = Number(lat);
+    const targetLng = Number(lng);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const l = list[i];
+      if (!l || !hasValidCoords(l)) continue;
+      const dist = calcDistanceMeters(Number(l.lat), Number(l.lng), targetLat, targetLng);
+      if (!Number.isFinite(dist) || dist > 150) continue;
+      if (i === list.length - 1 || isAddressLikeLocationName(l.name)) {
+        return i;
+      }
+    }
+  }
+  // 4. 住所文字列から作られた直近の座標なしチップを統合対象とする（3-90）
+  for (let i = list.length - 1; i >= 0; i--) {
+    const l = list[i];
+    if (!l || hasValidCoords(l)) continue;
+    if (isAddressLikeLocationName(l.name)) {
       return i;
     }
   }
@@ -1988,6 +2027,8 @@ async function confirmOsmRegisterModal() {
   }
 
   const ctx = osmRegisterContext || { originalName: name, mode: 'modal', rowNum: null, source: 'new_spot', alreadyQueued: false };
+  const mapSearchEl = document.getElementById('osm-reg-map-search');
+  const osmMapSearchQuery = String((mapSearchEl && mapSearchEl.value) || '').trim();
   const alreadyQueued = Boolean(ctx.alreadyQueued);
   closeOsmRegisterModal();
 
@@ -2051,6 +2092,9 @@ async function confirmOsmRegisterModal() {
       chipId: ctx.chipId,
       originalName: ctx.originalName,
       newName: name,
+      lat,
+      lng,
+      searchQuery: osmMapSearchQuery,
     });
     let nextLoc;
     if (idx >= 0) {
@@ -2076,6 +2120,9 @@ async function confirmOsmRegisterModal() {
       chipId: ctx.chipId,
       originalName: ctx.originalName,
       newName: name,
+      lat,
+      lng,
+      searchQuery: osmMapSearchQuery,
     });
     let nextLoc;
     if (idx >= 0) {
@@ -2168,6 +2215,9 @@ function syncDetailMapModalOcclusion() {
     wrap.classList.toggle('is-occluded-by-modal', shouldOcclude);
     if (wasOccluded && !shouldOcclude && detailDiaryMapInstance && !detailDiaryMapInstance._destroyed && typeof detailDiaryMapInstance.invalidateSize === 'function') {
       detailDiaryMapInstance.invalidateSize({ pan: false });
+      if (typeof detailDiaryMapInstance._reapplyInitialViewport === 'function') {
+        detailDiaryMapInstance._reapplyInitialViewport();
+      }
     }
   }
   return shouldOcclude;
@@ -2400,30 +2450,44 @@ function mountDiaryLeafletMap(containerEl, points, opts = {}) {
     markers.push({ marker, point: pt });
   });
 
-  if (resolved.length === 1) {
-    map.setView([resolved[0].displayLat, resolved[0].displayLng], DIARY_MAP_SINGLE_ZOOM);
-  } else {
-    const latLngs = resolved.map(pt => [pt.displayLat, pt.displayLng]);
-    if (typeof Leaflet.polyline === 'function') {
-      Leaflet.polyline(latLngs, {
-        color: '#2563eb',
-        weight: 2.5,
-        opacity: 0.75,
-        dashArray: '6 6',
-      }).addTo(map);
-    }
-    if (typeof map.fitBounds === 'function') {
-      const bounds = typeof Leaflet.latLngBounds === 'function' ? Leaflet.latLngBounds(latLngs) : latLngs;
-      map.fitBounds(bounds, { padding: [28, 28], maxZoom: DIARY_MAP_FIT_MAX_ZOOM });
-    }
+  const latLngs = resolved.map(pt => [pt.displayLat, pt.displayLng]);
+  if (resolved.length >= 2 && typeof Leaflet.polyline === 'function') {
+    Leaflet.polyline(latLngs, {
+      color: '#2563eb',
+      weight: 2.5,
+      opacity: 0.75,
+      dashArray: '6 6',
+    }).addTo(map);
   }
 
-  if (typeof setTimeout === 'function') {
-    setTimeout(() => {
-      if (map && !map._destroyed && typeof map.invalidateSize === 'function') {
-        map.invalidateSize();
+  let userInteracted = false;
+  if (interactive && typeof map.on === 'function') {
+    map.on('dragstart', () => { userInteracted = true; });
+  }
+
+  const applyInitialViewport = () => {
+    if (!map || map._destroyed) return;
+    if (resolved.length === 1) {
+      if (typeof map.setView === 'function') {
+        map.setView([resolved[0].displayLat, resolved[0].displayLng], DIARY_MAP_SINGLE_ZOOM, { animate: false });
       }
-    }, 60);
+    } else if (typeof map.fitBounds === 'function') {
+      const bounds = typeof Leaflet.latLngBounds === 'function' ? Leaflet.latLngBounds(latLngs) : latLngs;
+      map.fitBounds(bounds, { padding: [28, 28], maxZoom: DIARY_MAP_FIT_MAX_ZOOM, animate: false });
+    }
+  };
+  map._reapplyInitialViewport = applyInitialViewport;
+  applyInitialViewport();
+
+  if (typeof setTimeout === 'function') {
+    [60, 220].forEach(delayMs => {
+      setTimeout(() => {
+        if (map && !map._destroyed && typeof map.invalidateSize === 'function') {
+          map.invalidateSize({ animate: false });
+          if (!userInteracted) applyInitialViewport();
+        }
+      }, delayMs);
+    });
   }
 
   return { map, markers, points: resolved };
