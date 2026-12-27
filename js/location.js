@@ -113,6 +113,14 @@ function isAddressLikeLocationName(str) {
   return false;
 }
 
+function isSimilarLocationName(itemKey, nameKeys) {
+  if (!itemKey || !Array.isArray(nameKeys) || nameKeys.length === 0) return false;
+  return nameKeys.some(k =>
+    k === itemKey ||
+    (k.length >= 4 && itemKey.length >= 4 && (itemKey.includes(k) || k.includes(itemKey)))
+  );
+}
+
 function resolveTargetChipIndexForUpgrade(list, { chipId, originalName, newName, lat, lng, searchQuery } = {}) {
   if (!Array.isArray(list) || list.length === 0) return -1;
   // 1. 呼び出し元チップの一意識別子（_chipId）で特定（非同期完了までの並び替えによる誤上書きを防止）
@@ -129,23 +137,22 @@ function resolveTargetChipIndexForUpgrade(list, { chipId, originalName, newName,
     const l = list[i];
     if (!l || hasValidCoords(l)) continue;
     const itemKey = normalizeLocationMatchKey(l.name);
-    if (!itemKey) continue;
-    if (nameKeys.some(k => k === itemKey || (k.length >= 4 && itemKey.length >= 4 && (itemKey.includes(k) || k.includes(itemKey))))) {
+    if (isSimilarLocationName(itemKey, nameKeys)) {
       return i;
     }
   }
-  // 3. 同一・近接座標（150m以内）の既存チップを統合（直前チップ／住所チップ／名称類似チップに限定し3-78非連続再訪を保護）（3-90）
+  // 3. 同一・近接座標（150m以内）の既存チップ統合（3-92: 座標あり既存チップは「末尾かつ名称が一致／類似」する場合のみ統合し、別施設の誤上書き・3-78非連続再訪の上書きを絶対防止）
   const hasNewCoord = Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat !== null && lng !== null && lat !== '' && lng !== '';
-  if (hasNewCoord && typeof calcDistanceMeters === 'function') {
+  if (hasNewCoord && typeof calcDistanceMeters === 'function' && nameKeys.length > 0) {
     const targetLat = Number(lat);
     const targetLng = Number(lng);
-    for (let i = list.length - 1; i >= 0; i--) {
-      const l = list[i];
-      if (!l || !hasValidCoords(l)) continue;
-      const dist = calcDistanceMeters(Number(l.lat), Number(l.lng), targetLat, targetLng);
-      if (!Number.isFinite(dist) || dist > 150) continue;
-      if (i === list.length - 1 || isAddressLikeLocationName(l.name)) {
-        return i;
+    const lastIdx = list.length - 1;
+    const lastChip = list[lastIdx];
+    if (lastChip && hasValidCoords(lastChip)) {
+      const dist = calcDistanceMeters(Number(lastChip.lat), Number(lastChip.lng), targetLat, targetLng);
+      const itemKey = normalizeLocationMatchKey(lastChip.name);
+      if (Number.isFinite(dist) && dist <= 150 && isSimilarLocationName(itemKey, nameKeys)) {
+        return lastIdx;
       }
     }
   }

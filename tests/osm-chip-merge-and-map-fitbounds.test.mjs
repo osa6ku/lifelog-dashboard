@@ -31,10 +31,10 @@ test('3-90 resolveTargetChipIndexForUpgrade merges address coordless chips, whit
   });
   assert.equal(idx2, 1, 'whitespace-variant coordless chip must merge');
 
-  // 3. Same / nearby coordinates (within 150m) even with different name (immediately preceding chip)
+  // 3. Nearby coordinates (within 150m) with SIMILAR name on immediately preceding chip -> merges; DIFFERENT name with coords -> does NOT overwrite (3-92)
   const list3 = [
     { name: '名古屋駅', lat: 35.1709, lng: 136.8815 },
-    { name: '名駅3丁目', lat: 35.1712, lng: 136.8820, time: '13:10' },
+    { name: 'まるや本店 名古屋駅', lat: 35.1712, lng: 136.8820, time: '13:10' },
   ];
   const idx3 = ctx.resolveTargetChipIndexForUpgrade(list3, {
     originalName: 'まるや本店',
@@ -42,7 +42,7 @@ test('3-90 resolveTargetChipIndexForUpgrade merges address coordless chips, whit
     lat: 35.1713,
     lng: 136.8821,
   });
-  assert.equal(idx3, 1, 'nearby-coordinate preceding chip must merge');
+  assert.equal(idx3, 1, 'nearby-coordinate preceding chip with similar name must merge');
 
   // 4. Non-consecutive revisit far away must NOT overwrite an earlier distinct spot
   const list4 = [
@@ -56,6 +56,76 @@ test('3-90 resolveTargetChipIndexForUpgrade merges address coordless chips, whit
     lng: 139.7671,
   });
   assert.equal(idx4, -1, 'unrelated distant spot must not overwrite existing chips');
+});
+
+test('3-92 regression: (a) nearby distinct facility keeps existing coord chip & times, (b) coordless address/same-name still merges, (c) A->B->A revisit preserved', () => {
+  const { ctx } = loadFrontendContext();
+
+  // (a) Separation case (2026-12-27 incident reproduction):
+  // Existing home address chip WITH coords (06:05) + OSM new registration of convenience store 55m away (10:24)
+  // Both modal (diaryLocations) and inline (inlineDiaryLocations) share resolveTargetChipIndexForUpgrade
+  const modalList = [
+    { name: '大阪府柏原市大県4丁目1-1', lat: 34.5850, lng: 135.6260, time: '06:05' },
+  ];
+  const targetIdx = ctx.resolveTargetChipIndexForUpgrade(modalList, {
+    chipId: '',
+    originalName: 'セブンイレブン柏原大県4丁目店',
+    newName: 'セブンイレブン柏原大県4丁目店',
+    lat: 34.58549, // ~54.5m north
+    lng: 135.6260,
+  });
+  assert.equal(targetIdx, -1, 'Existing coord chip with different name 55m away must NEVER be overwritten');
+
+  // Verify end-to-end via addDiaryLocation (modal) & addInlineDiaryLocation (inline)
+  vm.runInContext(`
+    diaryLocations = [{ name: '大阪府柏原市大県4丁目1-1', lat: 34.5850, lng: 135.6260, time: '06:05' }];
+    inlineDiaryLocations = [{ name: '大阪府柏原市大県4丁目1-1', lat: 34.5850, lng: 135.6260, time: '06:05' }];
+  `, ctx);
+  ctx.addDiaryLocation({ name: 'セブンイレブン柏原大県4丁目店', lat: 34.58549, lng: 135.6260, time: '10:24' });
+  const modalAfter = vm.runInContext('diaryLocations', ctx);
+  assert.equal(modalAfter.length, 2, 'Modal must keep both home address chip and newly added convenience store');
+  assert.equal(modalAfter[0].name, '大阪府柏原市大県4丁目1-1');
+  assert.equal(modalAfter[0].time, '06:05');
+  assert.equal(modalAfter[1].name, 'セブンイレブン柏原大県4丁目店');
+  assert.equal(modalAfter[1].time, '10:24');
+
+  ctx.addInlineDiaryLocation(10, 'セブンイレブン柏原大県4丁目店', 34.58549, 135.6260, { time: '10:24' });
+  const inlineAfter = vm.runInContext('inlineDiaryLocations', ctx);
+  assert.equal(inlineAfter.length, 2, 'Inline edit must keep both chips');
+  assert.equal(inlineAfter[0].name, '大阪府柏原市大県4丁目1-1');
+  assert.equal(inlineAfter[0].time, '06:05');
+  assert.equal(inlineAfter[1].name, 'セブンイレブン柏原大県4丁目店');
+
+  // (b) Merge case (3-90 maintained): coordless address chip or coordless same-name chip merges in-place
+  const coordlessAddrList = [
+    { name: '大阪府柏原市大県4丁目1-1', lat: null, lng: null, time: '10:24' },
+  ];
+  assert.equal(
+    ctx.resolveTargetChipIndexForUpgrade(coordlessAddrList, {
+      originalName: 'セブンイレブン柏原大県4丁目店',
+      newName: 'セブンイレブン柏原大県4丁目店',
+      lat: 34.58549,
+      lng: 135.6260,
+    }),
+    0,
+    'Coordless address chip must still upgrade in-place (3-90)'
+  );
+
+  // (c) Non-consecutive revisit case (3-78 maintained): A -> B -> A must NOT overwrite earlier A
+  const revisitList = [
+    { name: '自宅', lat: 34.5850, lng: 135.6260, time: '06:05' },
+    { name: 'セブンイレブン柏原大県4丁目店', lat: 34.58549, lng: 135.6260, time: '10:24' },
+  ];
+  assert.equal(
+    ctx.resolveTargetChipIndexForUpgrade(revisitList, {
+      originalName: '自宅',
+      newName: '自宅',
+      lat: 34.5850,
+      lng: 135.6260,
+    }),
+    -1,
+    'Non-consecutive revisit A -> B -> A must NOT overwrite earlier A (3-78)'
+  );
 });
 
 test('3-91 mountDiaryLeafletMap re-applies fitBounds / setView after invalidateSize so all recorded points fit in initial view', async () => {
