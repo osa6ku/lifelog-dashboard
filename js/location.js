@@ -2904,8 +2904,10 @@ function parsePhotoTimestampMs(rawTs) {
 }
 
 /**
- * 3-76 / 3-78: 写真（ts: epoch ms または日時文字列）を滞在区間へ振り分け、未紐づけ（同日・時刻あり）を分離する純粋関数。
- * 最終地点の上限キャップは「開始時刻 + 2時間（120分）」（当日24:00上限）、範囲内に写真があれば「最終写真 + 30分（上限内）」で区切る。
+ * 3-76 / 3-78 / 3-93: 写真（ts: epoch ms または日時文字列）を滞在区間へ振り分け、未紐づけ（同日・時刻あり）を分離する純粋関数。
+ * 最終地点の終了時刻:
+ *  - 最終地点の開始時刻以降の写真が存在する場合: min(24:00相当, max(開始時刻+120分, 最終写真の時刻+30分))（既存endMinがある場合はそれも下限考慮）
+ *  - 最終地点の開始時刻以降の写真が存在しない場合: min(24:00相当, 開始時刻+120分)（既存endMinがある場合はそれも下限考慮）
  * 返り値: { photoMap: Map<step, photo[]>, unmatched: photo[] }
  */
 function partitionTimelinePhotos(model, photos, opts = {}) {
@@ -2934,16 +2936,16 @@ function partitionTimelinePhotos(model, photos, opts = {}) {
   const lastIdx = stays.length - 1;
   const lastStay = stays[lastIdx];
   const lastBaseEnd = Math.max(lastStay.startMin, lastStay.endMin || lastStay.startMin);
-  const capMin = Math.min(24 * 60, Math.max(lastStay.startMin + 120, lastBaseEnd));
+  const defaultLastEndMin = Math.min(24 * 60, Math.max(lastStay.startMin + 120, lastBaseEnd));
   let maxLastPhotoMin = null;
   validPhotos.forEach(({ minutes }) => {
-    if (minutes >= lastStay.startMin && minutes < capMin) {
+    if (minutes >= lastStay.startMin) {
       if (maxLastPhotoMin === null || minutes > maxLastPhotoMin) maxLastPhotoMin = minutes;
     }
   });
   const lastEndMin = maxLastPhotoMin !== null
-    ? Math.min(capMin, Math.max(lastBaseEnd, maxLastPhotoMin + 30))
-    : lastBaseEnd;
+    ? Math.min(24 * 60, Math.max(defaultLastEndMin, maxLastPhotoMin + 30))
+    : defaultLastEndMin;
 
   validPhotos.forEach(({ photo, minutes }) => {
     let matched = false;
